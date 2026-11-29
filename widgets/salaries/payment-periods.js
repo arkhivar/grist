@@ -4,9 +4,28 @@ function salaryOpenRecordPeriod(id, col, anchor) {
   const field = salaryIsPaymentPeriodColumn(col) ? salaryPaymentPeriodFields[col] : col;
   return openReferenceEditor(id, col, anchor, {
     load: salaryRecordPeriodEditInfo, save: salarySaveRecordPeriod,
+    matchesQuery: salaryPeriodMatchesQuery, setOptionLabel: salarySetPeriodOptionLabel,
     isCurrent: () => selection === salaryClassSelectionKey && view === salaryPeriodView && isColumnVisible(field),
     isLoading: () => salaryClassRowsLoading || salaryRefreshButton.disabled,
   });
+}
+
+function salaryPeriodMatchesQuery(period, query) {
+  return `${period.displayNum || ''} ${period.label}`.toLocaleLowerCase().includes(query);
+}
+
+function salarySetPeriodOptionLabel(option, period) {
+  if (!period.displayNum || period.displayNum === period.label) {
+    option.textContent = period.label;
+    return;
+  }
+  option.classList.add('salary-period-option');
+  const code = document.createElement('span');
+  code.textContent = period.displayNum;
+  const description = document.createElement('span');
+  description.textContent = period.label;
+  option.append(code, ' ', description);
+  option.title = `${period.displayNum} ${period.label}`;
 }
 
 async function salaryReadPeriodChoices(tableId, field, reads = {}) {
@@ -25,8 +44,7 @@ async function salaryReadPeriodChoices(tableId, field, reads = {}) {
   const registry = weekly ? salaryPeriodWeeksFromTable(weeks, periods.months, periods.tables, periods.columns)
     : periods.months;
   const choices = [...registry.values()].filter(period => period.valid)
-    .sort((a, b) => b.startSec - a.startSec || a.id - b.id)
-    .map(period => ({ id: period.id, label: period.label, alias: period.isoKey }));
+    .sort((a, b) => b.startSec - a.startSec || a.id - b.id);
   return { registry, meta, choices };
 }
 

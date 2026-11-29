@@ -39,6 +39,16 @@ function salaryPeriodDateSec(value) {
     ? sec : null;
 }
 
+function salaryRegistryDisplayNum(value) {
+  const raw = normalizeTypedCell(value);
+  if (typeof raw === 'string') return raw.trim();
+  return Number.isFinite(raw) ? String(raw) : '';
+}
+
+function salaryPeriodCellLabel(period, id) {
+  return period?.valid ? period.displayNum || period.isoKey || period.label : `#${id}`;
+}
+
 function salaryPeriodIsoWeek(startSec) {
   const date = new Date(startSec * 1000);
   date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
@@ -96,6 +106,7 @@ function salaryPeriodMonthsFromTable(months, tables, columns) {
     const valid = start != null && start.getUTCDate() === 1
       && startSec % 86400 === 0 && endSec === expectedEnd;
     monthMap.set(id, { id, startSec, endSec,
+      displayNum: salaryRegistryDisplayNum(months.displayNum?.[index]),
       sortKey: valid ? startSec * 1000 : null,
       label: valid ? start.toLocaleDateString('en-US', {
         month: 'long', year: 'numeric', timeZone: 'UTC',
@@ -124,6 +135,7 @@ function salaryPeriodWeeksFromTable(weeks, monthMap, tables, columns) {
     const isoKey = valid ? salaryPeriodIsoWeek(startSec) : '';
     const range = valid ? `${formatUtcDateSec(startSec)} – ${formatUtcDateSec(endSec - 86400)}` : '';
     weekMap.set(id, { id, startSec, endSec, isoKey,
+      displayNum: salaryRegistryDisplayNum(weeks.displayNum?.[index]),
       monthId: monthRef.id,
       sortKey: valid ? startSec * 1000 : null,
       label: valid ? `${isoKey} · ${range}` : `Week #${id} (invalid dates)`,

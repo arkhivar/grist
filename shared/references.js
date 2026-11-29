@@ -78,9 +78,11 @@ async function pastedReferenceValue(input, col, reads, isCurrent) {
   const choices = await reads.choices.get(col);
   const text = String(packet ? input.value ?? '' : input ?? '').trim();
   let labels = packet && Array.isArray(input.labels) ? input.labels : text ? [text] : [];
+  const matchesLabel = (choice, label) => choice.label === label
+    || (period && label !== '' && (choice.displayNum === label || choice.isoKey === label));
   // Match an entire label first: a comma can be part of one linked record's name.
   if (!(packet && Array.isArray(input.labels)) && type === 'RefList' && text
-      && !choices.some(choice => choice.label === text)) {
+      && !choices.some(choice => matchesLabel(choice, text))) {
     if (text.startsWith('[')) {
       labels = JSON.parse(text);
       if (!Array.isArray(labels) || labels.some(label => typeof label !== 'string'))
@@ -92,7 +94,7 @@ async function pastedReferenceValue(input, col, reads, isCurrent) {
     }
   }
   const ids = [...new Set(labels.map(label => {
-    const matches = choices.filter(choice => choice.label === label || (period && choice.alias === label));
+    const matches = choices.filter(choice => matchesLabel(choice, label));
     if (matches.length === 1) return matches[0].id;
     if (matches.length > 1)
       throw new Error(`Multiple linked records named "${label}"; paste #ID or use the picker`);
@@ -151,9 +153,10 @@ function reanchorReferenceEditor() {
 function renderReferenceOptions() {
   if (!referenceEditorContext) return;
   const query = referenceSearch.value.trim().toLocaleLowerCase();
-  const matches = referenceEditorContext.choices.filter(choice =>
-    choice.label.toLocaleLowerCase().includes(query) || String(choice.id).includes(query));
-  const isList = referenceEditorContext.isList;
+  const { source, choices, isList } = referenceEditorContext;
+  const matches = choices.filter(choice => source?.matchesQuery
+    ? source.matchesQuery(choice, query)
+    : choice.label.toLocaleLowerCase().includes(query) || String(choice.id).includes(query));
   referenceOptions.setAttribute('aria-multiselectable', String(isList));
   referenceOptions.replaceChildren();
   matches.slice(0, 80).forEach(choice => {
@@ -163,7 +166,8 @@ function renderReferenceOptions() {
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', String(isList
       ? referenceEditorContext.draftIds.has(choice.id) : choice.id === referenceEditorContext.currentId));
-    option.textContent = `${choice.label}  #${choice.id}`;
+    if (source?.setOptionLabel) source.setOptionLabel(option, choice);
+    else option.textContent = `${choice.label}  #${choice.id}`;
     option.addEventListener('click', () => {
       if (!isList) { saveReference(choice.id, choice.label); return; }
       if (referenceEditorContext.draftIds.has(choice.id)) referenceEditorContext.draftIds.delete(choice.id);

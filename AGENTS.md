@@ -129,7 +129,7 @@ rows support edits to their period references. A toolbar button re-fetches Trans
 selection changes race-safe and never treat a failed expense fetch as zero
 payments.
 
-## Current state (v7.76)
+## Current state (v7.77)
 
 - Salaries has an optional persisted `salaryPeriodView`: `calendar` (default,
   Calendar months) or `payroll` (Weekly, with manual months containing ISO weeks).
@@ -157,6 +157,10 @@ payments.
   the picker, paste or fill. Grist promotes the column to data on that write.
   Keep populated formulas read-only and omit untouched empty period fields
   when duplicating a class or replaying its creation.
+  Both source tables display the linked registry's optional `displayNum`.
+  Fall back to the full month name or ISO week for valid periods without a code.
+  Period picker options pair the code with the descriptive label and support
+  partial searches on both. Keep raw IDs for writes and date keys for sorting.
   A save, clear, Undo or Redo regroups the edited row.
   Calendar reads payment week labels
   on demand when the column is visible. Label failures preserve payment grouping

@@ -41,8 +41,7 @@ function salarySetClassPeriodValue(record, field, raw) {
   const registry = field === 'forMonth' ? salaryClassMonthRegistry : salaryPeriodWeeks;
   const labels = ids.map(id => {
     if (!salaryClassPeriodField(field)) return referenceDisplayLabel(field, id);
-    const period = registry?.get(id);
-    return period?.valid ? period.isoKey || period.label : `#${id}`;
+    return salaryPeriodCellLabel(registry?.get(id), id);
   });
   if (!labels.length && !ref.empty) labels.push('Invalid link');
   setReferenceDisplay(record, field, labels);

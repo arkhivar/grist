@@ -120,10 +120,10 @@ changes beyond this widget session.
   the same grid and sort within each group. Earned wages, received payments,
   and class counts each have their own aligned subtotal. Payment grips select
   ledger rows. The `forMonth` and `forWeek` columns appear after `count` by
-  default. When both tables have period fields, header labels identify the
-  class and payment columns. Choose or clear a period on a row to move its
-  subtotals to the assigned group. The week heading edits the shared default
-  month for everyone using that week.
+  default. A period pill uses the registry's compact `displayNum` code.
+  In period pickers, align the code on the left and its descriptive label
+  beside it. A partial search matches either. The week heading edits the
+  shared default month for everyone using that week.
 - **Filters** uses the same typography, colors, and compact controls for
   live name search, typed conditions, and recent-student chips. It links
   matching rows into Grist’s selection chain. Recent students are personal to

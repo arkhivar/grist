@@ -143,10 +143,15 @@ Classes and payments share the same two period columns, `forMonth` and
 `forWeek`. Editing a class updates Attendance. Editing a payment updates
 Transactions. Configure `forMonth` as a Reference
 to `MonthRegistry` and `forWeek` as a Reference to `WeekRegistry` in each
-source table. Use **Columns** to hide or reorder them. On the row you want to edit,
-click a period cell to select it, then click again or press **Enter** or **F2**
-to search for a month or week. Choose a period
-to assign it, or use **Clear** to remove the link. The widget saves the
+source table. Use **Columns** to hide or reorder them. Both columns display
+the linked registry row's `displayNum`, such as `26-11(N)` or `26-40w`.
+With an empty or missing `displayNum`, a valid period shows its month name
+or ISO week.
+
+Click a period cell to select it, then click again or press **Enter** or **F2**.
+The picker shows the code beside the full month name or week date range.
+Typing `novemb` finds **November 2026** just as typing `26-11` finds its code.
+Choose a period to assign it, or use **Clear** to remove the link. The widget saves the
 assignment to that record and updates its group and subtotals.
 Newly created Attendance period references can receive their first assignment
 directly in the widget, including by pasting a month or week into a lesson cell.

@@ -98,8 +98,7 @@ function salaryRenderPeriodOptions() {
   const week = salaryPeriodWeeks.get(salaryPeriodEditorContext.weekId);
   const months = [...salaryPeriodMonths.values()].filter(month => month.valid !== false)
     .sort((a, b) => Number(b.sortKey) - Number(a.sortKey) || b.id - a.id);
-  const matches = months.filter(month =>
-    month.label.toLocaleLowerCase().includes(query));
+  const matches = months.filter(month => salaryPeriodMatchesQuery(month, query));
   salaryMonthOptions.replaceChildren();
   matches.forEach(month => {
     const option = document.createElement('button');
@@ -108,7 +107,7 @@ function salaryRenderPeriodOptions() {
     option.dataset.monthId = String(month.id);
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', String(month.id === Number(week?.monthId)));
-    option.textContent = month.label;
+    salarySetPeriodOptionLabel(option, month);
     option.disabled = salaryPeriodEditorSaving;
     option.addEventListener('click', () => salarySavePeriodMonth(month.id));
     salaryMonthOptions.appendChild(option);

@@ -59,6 +59,12 @@
 .salary-month-option:hover, .salary-month-option:focus-visible,
 .salary-month-option[aria-selected="true"] { background: var(--hover-row); }
 .salary-month-option:disabled { cursor: wait; opacity: .65; }
+.salary-period-option {
+  display: grid; grid-template-columns: min(12ch, 38%) minmax(0, 1fr);
+  align-items: baseline; column-gap: 8px;
+}
+.salary-period-option > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.salary-period-option > span:first-child { font-family: var(--mono); }
 .salary-month-empty { padding: 8px 10px; color: var(--muted); }
 .salary-month-footer {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;

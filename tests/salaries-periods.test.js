@@ -25,7 +25,7 @@ function fixture({ view = 'calendar', paymentOnly = false, deferWeeks = false,
   deferMonths = false, monthFailure = '', monthRefs = [0, 201, 0, 0, 0, 201, 201],
   transactionMonthType = 'Ref:MonthRegistry', transactionWeekType = 'Ref:WeekRegistry',
   commonStudent = false, savedCollapsed, savedLayout = {}, deferTransactions = false,
-  attendanceWeek = false, classPeriodTypes = {} } = {}) {
+  attendanceWeek = false, classPeriodTypes = {}, registryDisplayNums = false } = {}) {
   const html = read('salaries.html');
   const dom = new JSDOM(html, { url: 'https://arkhivar.github.io/grist/salaries.html',
     runScripts: 'outside-only', pretendToBeVisual: true });
@@ -68,6 +68,13 @@ function fixture({ view = 'calendar', paymentOnly = false, deferWeeks = false,
     monthStart: ['2026-06-01', '2026-07-01', '2026-09-01', '2026-10-01'].map(sec),
     monthEnd: ['2026-07-01', '2026-08-01', '2026-10-01', '2026-11-01'].map(sec),
   };
+  if (registryDisplayNums) {
+    months.id.push(205);
+    months.monthStart.push(sec('2026-11-01'));
+    months.monthEnd.push(sec('2026-12-01'));
+    months.displayNum = ['', '26-07(J)', '26-09(S)', '26-10(O)', '26-11(N)'];
+    weeks.displayNum = ['26-27w', '26-40w', '26-41w', ''];
+  }
   const tables = { id: [1, 2, 3, 4, 5, 6],
     tableId: ['ALL_ATT', 'PERFORMANCE', 'Transactions', 'WeekRegistry', 'MonthRegistry', 'FOLKS'] };
   const metadata = { id: [], parentId: [], colId: [], type: [], isFormula: [], visibleCol: [] };
@@ -93,7 +100,8 @@ function fixture({ view = 'calendar', paymentOnly = false, deferWeeks = false,
     column(4, col, ['weekStart', 'weekEnd'].includes(col) ? 'Date'
       : col === 'forMonth' ? wrongMonthType ? 'Text' : 'Ref:MonthRegistry' : 'Text',
     col === 'forMonth' && formulaMonth));
-  Object.keys(months).filter(col => col !== 'id').forEach(col => column(5, col, 'Date'));
+  Object.keys(months).filter(col => col !== 'id').forEach(col =>
+    column(5, col, col === 'displayNum' ? 'Text' : 'Date'));
 
   const calls = { fetches: [], writes: [], creates: [], options: [] };
   let writeFailure = null;
@@ -274,6 +282,13 @@ function chooseRegistryPeriod(h, label) {
     .find(option => option.textContent.includes(label));
   assert(choice, `no registry choice matching ${label}`);
   choice.click();
+}
+
+function searchPeriodOptions(h, picker, query) {
+  const input = h.doc.getElementById(`salary-${picker}-search`);
+  input.value = query;
+  input.dispatchEvent(new h.win.Event('input', { bubbles: true }));
+  return [...h.doc.querySelectorAll(`#salary-${picker}-options [role="option"]`)];
 }
 
 async function openClassPeriod(h, id, field) {
@@ -694,6 +709,73 @@ async function main() {
     });
 
   const classPeriods = { forMonth: 'Ref:MonthRegistry', forWeek: 'RefList:WeekRegistry' };
+  await test('Calendar displays registry codes on both row sources and searches months by code or name',
+    { classPeriodTypes: classPeriods, registryDisplayNums: true }, async h => {
+      h.attendance.forMonth[0] = 204;
+      h.attendance.forWeek[0] = ['L', 102];
+      h.transactions.forMonth[5] = 204;
+      await h.loaded();
+      const pills = row => ['forMonth', 'forWeek'].map(col =>
+        tableCell(h.doc, row, col).querySelector('.cell-ref-pill')?.textContent);
+      await waitFor(() => pills(h.payment(1006))[1] === '26-40w', 'compact week on payment row');
+      for (const row of [h.work(11), h.payment(1006)])
+        assert.deepEqual(pills(row), ['26-10(O)', '26-40w']);
+      assert.equal(pills(h.payment(1002))[0], 'June 2026', 'blank month code falls back to the readable name');
+      assert.equal(pills(h.payment(1004))[1], '2026-W28', 'blank week code falls back to ISO week');
+      await openClassPeriod(h, 11, 'forMonth');
+      const all = searchPeriodOptions(h, 'ref', '');
+      assert(all.every(option => !/#\d+/.test(option.textContent)));
+      assert(all.some(option => option.textContent.trim() === 'June 2026'));
+      for (const partial of ['NoVeMb', '26-11(n']) {
+        const results = searchPeriodOptions(h, 'ref', partial);
+        assert.equal(results.length, 1);
+        assert.deepEqual([...results[0].children].map(span => span.textContent.trim()), ['26-11(N)', 'November 2026']);
+      }
+      chooseRegistryPeriod(h, 'November 2026');
+      await waitFor(() => h.work(11)?.closest('.group').dataset.groupLabel === 'November 2026'
+        && !h.doc.getElementById('btn-undo').disabled, 'regrouped lesson');
+      assert.equal(pills(h.work(11))[0], '26-11(N)');
+      assert.deepEqual(h.calls.writes.map(write => [write.table, write.fields]), [['ALL_ATT', { forMonth: 205 }]]);
+      pasteClassText(h, 11, 'forMonth', 'July 2026');
+      await waitFor(() => h.work(11)?.closest('.group').dataset.groupLabel === 'July 2026'
+        && !h.doc.getElementById('btn-undo').disabled);
+      assert.equal(pills(h.work(11))[0], '26-07(J)');
+      pasteClassText(h, 11, 'forMonth', '26-11(N)');
+      await waitFor(() => h.attendance.forMonth[0] === 205 && !h.doc.getElementById('btn-undo').disabled);
+      assert.equal(h.transactions.forMonth[5], 204);
+      h.weeks.displayNum[1] = 'Autumn W40';
+      h.doc.getElementById('btn-refresh-payments').click();
+      await waitFor(() => h.work(11) && h.payment(1006) && pills(h.work(11))[1] === 'Autumn W40'
+        && pills(h.payment(1006))[1] === 'Autumn W40', 'both row sources use the refreshed registry value');
+    });
+
+  await test('Weekly searches codes, ISO weeks and dates, saves raw payment links and offers named month choices',
+    { classPeriodTypes: classPeriods, view: 'payroll', registryDisplayNums: true }, async h => {
+      await h.loaded();
+      h.expandAll();
+      await openPaymentPeriod(h, 1001, 'forWeek');
+      assert(searchPeriodOptions(h, 'ref', '').every(option => !/#\d+/.test(option.textContent)));
+      for (const partial of ['26-40W', '2026-w40', '2026-09-28']) {
+        const results = searchPeriodOptions(h, 'ref', partial);
+        assert.equal(results.length, 1);
+        const parts = [...results[0].children].map(span => span.textContent.trim());
+        assert.equal(parts[0], '26-40w');
+        assert.match(parts[1], /2026-W40.*2026-09-28.*2026-10-04/);
+      }
+      chooseRegistryPeriod(h, '26-40w');
+      await waitFor(() => h.payment(1001)?.closest('.group') === h.leaf('payroll-week:102')
+        && !h.doc.getElementById('btn-undo').disabled, 'payment assigned to the selected week');
+      assert.equal(tableCell(h.doc, h.payment(1001), 'forWeek').querySelector('.cell-ref-pill').textContent, '26-40w');
+      assert.deepEqual(h.calls.writes.map(write => [write.table, write.fields]), [['Transactions', { forWeek: 102 }]]);
+      h.doc.querySelector('.salary-week-month[data-week-id="102"]').click();
+      for (const partial of ['26-11', 'novemb']) {
+        const results = searchPeriodOptions(h, 'month', partial);
+        assert.equal(results.length, 1);
+        assert.deepEqual([...results[0].children].map(span => span.textContent.trim()), ['26-11(N)', 'November 2026']);
+        assert(!/#\d+/.test(results[0].textContent));
+      }
+    });
+
   await test('legacy column preferences merge once and sort weeks across classes and payments',
     { classPeriodTypes: classPeriods, deferTransactions: true, savedLayout: {
       columnOrder: ['notes', 'salary_forWeek', 'sprint', 'forWeek', 'forMonth', 'salary_forMonth'],

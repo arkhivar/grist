@@ -113,9 +113,7 @@ function salaryPeriodCellInfo(ref, registry) {
   if (ref.empty) return { label: '', sortKey: null };
   if (!ref.valid) return { label: 'Invalid link', sortKey: null };
   const period = registry?.get(ref.id);
-  return period?.valid
-    ? { label: period.isoKey || period.label, sortKey: period.sortKey }
-    : { label: `#${ref.id}`, sortKey: ref.id };
+  return { label: salaryPeriodCellLabel(period, ref.id), sortKey: period?.valid ? period.sortKey : ref.id };
 }
 
 function salaryPaymentPeriodCell(row, field) {
