@@ -941,8 +941,8 @@ async function main() {
       await waitFor(() => h.calls.creates.length === 1, 'Attendance footer in an overridden week');
       const created = h.calls.creates[0];
       assert.equal(created.table, 'ALL_ATT');
-      assert.equal(created.fields.start, sec('2026-07-30T14:00:00Z'));
-      assert.deepEqual(created.fields.forWeek, ['L', 101]);
+      assert.equal(created.fields.start, sec('2026-06-30T14:00:00Z'));
+      assert(!Object.hasOwn(created.fields, 'forWeek'), 'July 1 already belongs to the clicked week');
       assert.equal(created.fields.forMonth, 202);
       h.select(7);
       await waitFor(() => h.work(created.id) && h.work(created.id).closest('.salary-month') === h.parent('payroll-month:202'),
@@ -1436,21 +1436,21 @@ async function main() {
         [destination, original, destination].map(start => ({ table: 'ALL_ATT', id: 11, fields: { start } })));
     });
 
-  await test('week footer creates a blank month-end lesson in the clicked week for the selected teacher',
+  await test('week footer creates a blank first-of-month lesson in the clicked week for the selected teacher',
     { view: 'payroll', commonStudent: true, classPeriodTypes: classPeriods }, async h => {
       await h.loaded();
       h.expandAll();
-      const add = h.leaf('payroll-week:102').querySelector('.group-add-row');
+      const add = h.leaf('payroll-week:103').querySelector('.group-add-row');
       assert.equal(add.disabled, false, 'an existing work week has no usable Add record control');
       add.click();
       await waitFor(() => h.calls.creates.length === 1, 'new work record');
       assert.deepEqual(h.calls.creates[0], { table: 'ALL_ATT', id: 14,
-        fields: { start: sec('2026-10-30T14:00:00Z'), t: ['L', 7], forWeek: ['L', 102] },
+        fields: { start: sec('2026-09-30T14:00:00Z'), t: ['L', 7], forWeek: ['L', 103] },
         options: { parseStrings: false } });
       // Grist publishes the linked source again after AddRecord completes.
       h.select(7);
       await waitFor(() => h.doc.querySelector('tr[data-record-id="14"]'), 'verified new Attendance row');
-      assert(h.leaf('payroll-week:102').querySelector('tr[data-record-id="14"]'),
+      assert(h.leaf('payroll-week:103').querySelector('tr[data-record-id="14"]'),
         'the new work record did not stay in its payroll week');
       assert.equal(h.calls.writes.length, 0, 'adding a work record rewrote a registry or payment');
     });
@@ -1554,12 +1554,12 @@ async function main() {
       assert.equal(group.dataset.groupLabel, 'July 2026');
       group.querySelector('.group-add-row').click();
       await waitFor(() => h.calls.creates.length === 1);
-      assert.deepEqual(h.calls.creates[0].fields, { start: sec('2026-07-30T14:00:00Z'), t: ['L', 7] });
+      assert.deepEqual(h.calls.creates[0].fields, { start: sec('2026-06-30T14:00:00Z'), t: ['L', 7] });
       h.select(7);
       await waitFor(() => h.work(14)?.closest('.group').dataset.groupLabel === 'July 2026');
     });
 
-  await test('payment-only Calendar footer uses the selected teacher and leap-year month end',
+  await test('payment-only Calendar footer uses the selected teacher and the first of the month',
     { paymentOnly: true }, async h => {
       h.transactions.datetime[6] = sec('2028-02-02');
       h.transactions.forMonth[6] = 0;
@@ -1568,21 +1568,23 @@ async function main() {
       assert.equal(add.disabled, false);
       add.click();
       await waitFor(() => h.calls.creates.length === 1);
-      assert.deepEqual(h.calls.creates[0].fields, { start: sec('2028-02-28T14:00:00Z'), t: ['L', 8] });
+      assert.deepEqual(h.calls.creates[0].fields, { start: sec('2028-01-31T14:00:00Z'), t: ['L', 8] });
     });
 
-  await test('payment-only Weekly footer sets the month when the month-end week has a different default',
+  await test('payment-only Weekly footer sets the month when its first day falls in another payroll month',
     { view: 'payroll', paymentOnly: true, classPeriodTypes: classPeriods }, async h => {
-      h.weeks.forMonth[0] = 202;
+      h.transactions.forMonth[6] = 202;
       await h.loaded();
       h.expandAll();
-      const monthly = h.leaf('payroll-monthly:201');
+      const monthly = h.leaf('payroll-monthly:202');
       const add = monthly.querySelector('.group-add-row');
       assert.equal(add.disabled, false);
       add.click();
       await waitFor(() => h.calls.creates.length === 1);
-      assert.deepEqual(h.calls.creates[0].fields, { start: sec('2026-06-29T14:00:00Z'), t: ['L', 8], forMonth: 201 });
-      assert.equal(h.weeks.forMonth[0], 202);
+      assert.deepEqual(h.calls.creates[0].fields, { start: sec('2026-06-30T14:00:00Z'), t: ['L', 8], forMonth: 202 });
+      assert.equal(h.weeks.forMonth[0], 201);
+      await waitFor(() => h.work(14)?.closest('.salary-month') === h.parent('payroll-month:202')
+        && h.work(14).closest('.group').dataset.groupKey === 'payroll-week:101:month:202');
       assert.deepEqual(h.calls.writes, []);
     });
 
@@ -1597,7 +1599,7 @@ async function main() {
       await h.loaded();
       h.calendarMonth('December 2027').querySelector('.group-add-row').click();
       await waitFor(() => h.calls.creates.length === 1);
-      assert.deepEqual(h.calls.creates[0].fields, { start: sec('2027-12-31'), t: 8 });
+      assert.deepEqual(h.calls.creates[0].fields, { start: sec('2027-12-01'), t: 8 });
     });
 
   await test('a payment-only teacher sees the new lesson, Undo and Redo without reselecting the teacher',
@@ -1607,7 +1609,7 @@ async function main() {
       month().querySelector('.group-add-row').click();
       const added = () => month()?.querySelector('tr[data-record-id="14"]');
       await waitFor(() => added() && !h.doc.getElementById('btn-undo').disabled, 'created lesson in open month');
-      assert.deepEqual(h.calls.creates[0].fields, { start: sec('2026-06-29T14:00:00Z'), t: ['L', 8] });
+      assert.deepEqual(h.calls.creates[0].fields, { start: sec('2026-05-31T14:00:00Z'), t: ['L', 8] });
       h.doc.getElementById('btn-undo').click();
       await waitFor(() => !added() && !h.doc.getElementById('btn-redo').disabled, 'undone lesson');
       assert.equal(h.attendance.id.includes(14), false);

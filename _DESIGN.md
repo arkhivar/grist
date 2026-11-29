@@ -77,7 +77,7 @@ cells are read-only. Salaries shares two period columns across the grid.
 Picking a month or week edits the lesson or payment on that row.
 
 In Salaries, **+** creates a blank lesson for the selected teacher on the
-last day of the displayed month. A month containing only payments offers
+first day of the displayed month. A month containing only payments offers
 the same control as a month with lessons.
 
 Session Undo and Redo cover cell edits, paste, fill, and rows added from a group

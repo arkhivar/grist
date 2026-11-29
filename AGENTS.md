@@ -129,7 +129,7 @@ rows support edits to their period references. A toolbar button re-fetches Trans
 selection changes race-safe and never treat a failed expense fetch as zero
 payments.
 
-## Current state (v7.79)
+## Current state (v7.80)
 
 - Salaries has an optional persisted `salaryPeriodView`: `calendar` (default,
   Calendar months) or `payroll` (Weekly, with manual months containing ISO weeks).
@@ -195,7 +195,7 @@ payments.
   delayed automatic calendar grouping cannot erase them. Date edits, paste,
   and history reveal the selected row's destination week and month. In both
   Salaries views, the footer adds a blank lesson for a single selected teacher
-  using that teacher's raw ID and the last date of the displayed month. DateTime
+  using that teacher's raw ID and the first day of the displayed month. DateTime
   starts at midnight in VLAT. Payment-only groups in a dated month support
   the same action. Use class period links to preserve the Weekly placement.
   `lesson-creation.js` captures the teacher and period at each footer click.

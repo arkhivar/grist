@@ -275,8 +275,7 @@ function salaryBuildPayrollGroups(records, payments) {
       label: month?.valid ? month.label : 'Unassigned month',
       monthId: month?.valid ? month.id : 0,
       sortKey: month?.valid ? month.sortKey : null,
-      monthEndWeek: month?.valid
-        ? weekByStart.get(salaryWeekStartSec(new Date((month.endSec - 86400) * 1000))) : null,
+      monthStartWeek: month?.valid ? weekByStart.get(salaryWeekStartSec(new Date(month.sortKey))) : null,
       records: [], payments: [], children: [] });
     return parents.get(key);
   }
@@ -297,7 +296,7 @@ function salaryBuildPayrollGroups(records, payments) {
         sortKey: week ? week.sortKey : parent.sortKey,
         weekId: week?.id || 0, monthId: parent.monthId,
         usesWeekMonth: false,
-        monthEndWeek: parent.monthEndWeek,
+        monthStartWeek: parent.monthStartWeek,
         records: [], payments: [],
       };
       leaves.set(key, leaf);

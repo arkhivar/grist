@@ -134,17 +134,16 @@ function salaryLessonAddContext(group) {
     reason = 'A writable class teacher field is required to add a lesson';
   if (reason) return { enabled: false, reason };
 
-  const first = new Date(monthStart);
-  const lastDay = Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0) / 1000;
-  const value = type === 'DateTime' ? parseDateTimeWallSec(formatUtcDateSec(lastDay)) : lastDay;
-  if (value == null) return { enabled: false, reason: 'The last day of this month is outside the supported date range' };
+  const firstDay = monthStart / 1000;
+  const value = type === 'DateTime' ? parseDateTimeWallSec(formatUtcDateSec(firstDay)) : firstDay;
+  if (value == null) return { enabled: false, reason: 'The first day of this month is outside the supported date range' };
   const fields = { [col]: value };
   function assignReference(field, id) {
     fields[field] = columnTypes[field]?.startsWith('RefList:') ? ['L', id] : id;
   }
   assignReference(teacherColumn, [...salarySelectedTeacherIds][0]);
   if (weekly) {
-    let week = group.monthEndWeek;
+    let week = group.monthStartWeek;
     if (group.weekId && group.weekId !== week?.id
         && salaryClassPeriodField('forWeek') && writableColumnIds.includes('forWeek')) {
       assignReference('forWeek', group.weekId);

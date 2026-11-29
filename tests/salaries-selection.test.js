@@ -126,7 +126,7 @@ async function main() {
   doc.getElementById('btn-refresh-payments').click();
   await waitFor(() => status() === '1 payment' && month('(empty)'));
   assert.equal(month('(empty)').querySelector('.salary-payment-date').textContent, '—');
-  assert(month('(empty)').querySelector('.group-add-row').disabled, 'an undated group has no month end');
+  assert(month('(empty)').querySelector('.group-add-row').disabled, 'an undated group has no month start');
   assert.equal(month('(empty)').querySelector('.group-sum[data-column="salary_received"]').textContent, '75');
   assert.deepEqual(paymentIds(), [103], 'an empty datetime discarded the teacher payment');
   transactions.datetime[2] = paymentOnlyDateTime;
