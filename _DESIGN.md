@@ -1,12 +1,9 @@
 # Widget design system
 
-## The feel
-
-The widgets should feel like a compact, calm spreadsheet inside Grist. Airtable
-and SeaTable are our references for direct cell editing, keyboard navigation,
-and grouped records. These grids are for repeated work in small linked panes.
-Keep the data in view, make common actions easy to repeat, and give the user a
-clear place to resume after every edit.
+Sprints and Salaries use the same compact spreadsheet interactions in small
+linked panes. Keep data visible, make actions easy to repeat, and return focus
+to the cell the user was working on. Filters shares the typography, controls
+and feedback style for its search, conditions and recent-student chips.
 
 ## Layout and vocabulary
 
@@ -24,8 +21,9 @@ clear place to resume after every edit.
   across groups without expanding them. The caret in the strip expands or
   collapses all groups. Use the group footer’s **+** to add a record in context.
 - **Row grips** select whole records. Shift selects a span and Ctrl/Cmd adds
-  or removes a row. Selected editable records can be acted on from the bottom
-  action bar. Keep grip actions distinct from the rectangular cell selection.
+  or removes a row. Clicking the sole selected grip clears it. The bottom
+  action bar acts on selected lessons. Payment grips select ledger rows
+  independently of lesson drag, duplicate and delete.
 - **Horizontal scrollbar** stays at the bottom of the widget. The strip,
   group tables, and totals share one horizontal position. A sideways trackpad
   gesture or Shift+wheel moves them together.
@@ -34,8 +32,8 @@ The **Columns** popover manages visibility and order, including hidden fields.
 Its search matches the displayed name or field ID.
 Drag a header label to reorder it and drag its edge to resize it. The sort
 button is its own target. Keep grouping fields visible by default and honor
-saved visibility. Save view preferences per Grist widget section so a reload
-restores the working layout.
+saved visibility. Keep at least one data column visible. Reset column layout
+restores the default order, widths and visibility.
 
 ## Visual language
 
@@ -58,13 +56,15 @@ record moved or appeared and respect reduced-motion preferences.
 
 ## Editing and selection
 
-A first click selects a cell. Once selected, one ordinary click in editable
-Text, Choice, or numeric content opens the in-cell editor and puts the caret
-where the user clicked. Typing on a selected cell replaces its value. Preserve
-the draft, caret, and scroll position when refreshing the same selection.
-Native text selection and clipboard behavior belong inside the editor. The
-grid owns rectangular selection, clipboard blocks, and vertical fill from
-the blue handle.
+A first click selects a lesson cell. Once selected, one ordinary click in
+editable Text, Choice, or numeric content opens the in-cell editor and puts
+the caret where the user clicked. Typing on a selected cell replaces its
+value. Enter or clicking away saves. Preserve the draft, caret, and scroll
+position when refreshing the same selection. Native text selection and
+clipboard behavior belong inside the editor. The grid owns rectangular
+selection by drag or Shift-click, clipboard blocks, and vertical fill from
+the blue handle. Saving a change that moves the selected lesson reveals its
+destination group.
 
 Use anchored, non-blocking pickers for DateTime and linked records. The
 DateTime picker pairs a Monday-first calendar with a time rail. **OK** or
@@ -72,20 +72,27 @@ clicking elsewhere saves the selected value. **Cancel** or **Escape** discards
 it. Display and edit DateTime in Vladivostok time (VLAT), including the local
 weekday on the grid and clipboard. Grist stores UTC values. Date-only fields
 use their UTC calendar date. A single Reference choice saves on selection.
-Reference Lists collect the selected pills and commit with **Save**. Formula
-cells are read-only. Salaries shares two period columns across the grid.
-Picking a month or week edits the lesson or payment on that row.
+Reference Lists collect the selected pills and commit with **Save**. Keep a
+picker anchored to its cell through refresh, scroll and resize. Close it if
+the target disappears. Formula results are read-only.
 
-Each click on the group footer **+** adds one lesson. Pending rows appear
-below the button so it stays under the pointer for the next click.
-In Sprints, the lesson uses the selected student, the clicked sprint and the
-first day of its earliest lesson’s month. In Salaries, it uses the selected
-teacher and the first day of the displayed month. A month containing only
-payments offers the same control as a month with lessons.
+In Salaries, the two period columns have the same position for lessons and
+payments. Only their writable links offer editors on payment rows. Show the
+registry code when available. In the picker, pair it with the month name or
+week range so either part works as a search term. A week heading offers a
+month picker when any of its rows inherit the week's default month.
 
-Session Undo and Redo cover cell edits, paste, fill, and rows added from a group
-footer. A range operation is one history step. Grist’s document history handles
-changes beyond this widget session.
+Each click on an enabled footer **+** adds one lesson in the clicked group.
+Show pending additions below the button so it stays under the pointer. Show
+pending duplicates directly below the original. Keep pending rows read-only
+and outside cell selection.
+
+The row context menu acts on whole lessons covered by the cell range or grip
+selection. Its Delete command takes one click. Inline and bottom-bar Delete
+ask for a second click. Use Grist’s document history for duplication and
+deletion. Widget Undo and Redo cover cell edits, period assignments, paste,
+clear, fill and footer additions. A range operation is one history step and
+each saved footer addition has its own step.
 
 ## Keyboard shortcuts
 
@@ -93,7 +100,8 @@ changes beyond this widget session.
 |---|---|---|
 | Grid selection | Arrow keys | Move to the next visible cell |
 | Grid selection | Shift + Arrow keys | Extend the rectangular selection |
-| Selected editable cell | Enter or F2 | Open the editor with the current value |
+| Selected cell with an editor | Enter or F2 | Open the editor with the current value |
+| Selected Salaries checkbox | Space, Enter or F2 | Toggle a writable Boolean |
 | Selected inline-editable cell | Type | Start editing with a replacement value |
 | Inline editor | Enter or Ctrl/Cmd + Enter | Save the draft |
 | Inline editor | Tab / Shift + Tab | Save and move right / left |
@@ -102,6 +110,7 @@ changes beyond this widget session.
 | DateTime calendar | Arrow keys / Page Up or Down | Move by day or week / change month |
 | Selected cell or range | Ctrl/Cmd + C or V | Copy or paste compatible data |
 | Selected writable cell or range | Backspace | Clear contents in one Undo step |
+| Focused payment period button | Backspace | Clear the link on that payment |
 | Grid history | Ctrl/Cmd + Z | Undo the last widget operation |
 | Grid history | Ctrl/Cmd + Y or Ctrl/Cmd + Shift + Z | Redo |
 | Focused column header | Alt + Left / Right | Reorder the column |
@@ -110,29 +119,6 @@ changes beyond this widget session.
 | Focused grip in **Columns** | Alt + Up / Down | Reorder the field, including hidden fields |
 | Selected cell or row grip | Shift + F10 or the Context Menu key | Open the row actions menu |
 | Filters name search | Escape | Clear the query or active recent-student choice |
-
-## Widget-specific choices
-
-- **Sprints** starts with `sprint` grouping when available and puts group
-  configuration in the toolbar. Editing a writable Text or single Choice
-  grouping cell moves the row to its destination. Dragging a row grip between
-  groups is available for those field types. Sprints enables writable `notes`
-  or legacy `C` for new sections and lets users configure other Text fields.
-- **Salaries** offers **Calendar months** for class dates and payment dates or
-  their explicitly assigned months. **Weekly** shows payroll periods by month
-  and week. Payment rows display the actual cash date. Classes and payments use
-  the same grid and sort within each group. Earned wages, received payments,
-  and class counts each have their own aligned subtotal. Payment grips select
-  ledger rows. The `forMonth` and `forWeek` columns appear after `count` by
-  default. A period pill uses the registry's compact `displayNum` code.
-  In period pickers, align the code on the left and its full month name or
-  short week range in parentheses, as in `26-40w   (Sep 28 - Oct 4)`.
-  A partial search matches either. The week heading edits the shared default
-  month for everyone using that week.
-- **Filters** uses the same typography, colors, and compact controls for
-  live name search, typed conditions, and recent-student chips. It links
-  matching rows into Grist’s selection chain. Recent students are personal to
-  the browser and scoped to the document.
 
 For setup and field-specific editing steps, see [README.md](README.md).
 For data access and saved option ownership, see [_ARCHITECTURE.md](_ARCHITECTURE.md).
