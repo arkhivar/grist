@@ -129,7 +129,7 @@ rows support edits to their period references. A toolbar button re-fetches Trans
 selection changes race-safe and never treat a failed expense fetch as zero
 payments.
 
-## Current state (v7.80)
+## Current state (v7.81)
 
 - Salaries has an optional persisted `salaryPeriodView`: `calendar` (default,
   Calendar months) or `payroll` (Weekly, with manual months containing ISO weeks).
@@ -322,9 +322,15 @@ payments.
   then case-insensitive), including plain Text. Only if absent does it fall
   back to the first single-value Choice column. Valid saved groupings win;
   Salaries keeps its monthly Date/DateTime default.
-- Sprints footer creation inherits the common visible student via a typed, unexpanded
-  source record, as well as the clicked sprint. Grist's outer Select By filter
-  does not automatically supply fields for custom-widget AddRecord actions.
+- Both grouped widgets use `shared/lesson-creation.js` for pending rows,
+  batched writes and per-lesson Undo. Sprints inherits the selected student
+  using stored values and captures the clicked sprint. A writable start
+  defaults to the first of the month of the earliest dated lesson in that
+  sprint, or the current Vladivostok month for an undated sprint. Date
+  groupings keep their own group value. Grist's outer Select By filter does
+  not automatically supply fields for custom-widget AddRecord actions.
+  `tests/sprints-lesson-creation.test.js` covers rapid adds, raw student and
+  sprint links, selection changes, native filters and first-of-month dates.
 - Cell ranges support Shift-click, Shift+arrows, drag selection, and rectangular
   clipboard blocks. Session history includes range pastes and footer row creation.
 - Visible writable Text/Choice grouping cells edit automatically in the shared

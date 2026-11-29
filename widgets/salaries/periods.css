@@ -5,8 +5,6 @@
 }
 .salary-month-body { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border); }
 .salary-month.collapsed > .salary-month-body { display: none; }
-.salary-pending-lesson td { color: var(--muted); background: var(--group-stripe); }
-.salary-pending-status { text-align: center; font-family: var(--mono); }
 .salary-month.collapsed > .group-header .chevron { transform: rotate(-90deg); }
 .salary-month-body > .group { border-left: 0; border-right: 0; border-radius: 0; box-shadow: none; }
 .salary-month-body > .group:last-child { border-bottom: 0; }

@@ -328,11 +328,15 @@ Every record row has a trailing actions cell with always-visible buttons
   groupings show the button disabled with the reason in its tooltip.
   Creation sends the grouping value with an explicit Grist `AddRecord` action
   and checks the stored assignment before reporting success.
-  In Sprints, when Grist's outer selection shows records for one student, creation also
-  inherits that student. This recognizes `student`, `students`, `student_name`,
-  or `students_name` (case-insensitive) when exactly one is visible and writable.
-  Reference values are copied as stored IDs. Mixed-student views do not infer
-  a student; other field values are left at their defaults.
+  In Sprints, click **+** repeatedly to add a lesson per click for the selected
+  student in that sprint. Each pending lesson appears below the button. Each
+  saved lesson has its own Undo. Student references use their stored IDs.
+  The widget recognizes `student`, `students`, `student_name`, or `students_name`
+  (case-insensitive) when exactly one is visible and writable.
+  A writable `start` (legacy `datetime`) defaults to the first of the month
+  containing the earliest dated lesson in the sprint. An entirely undated
+  sprint uses the current month in Vladivostok. DateTime starts at local
+  midnight. Sorting by start descending puts the new lessons near the footer.
 
 ### Multi-select bulk actions
 

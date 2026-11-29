@@ -1188,8 +1188,7 @@
   }
 
   grist.onRecords((records) => {
-    if (typeof salaryReceiveClassSelection === 'function') salaryReceiveClassSelection(records || []);
-    else applyIncomingRecords(records);
+    lessonSource.receive(records || []);
   });
 
   buildBoolButtons();
@@ -1488,8 +1487,7 @@
         const inner = document.createElement('div');
         inner.className = 'group-body-inner';
         inner.innerHTML = buildTable(displayCols, group);
-        if (typeof salaryLessonFooterGroups !== 'undefined')
-          salaryLessonFooterGroups.set(inner.querySelector('.group-add-row'), group);
+        lessonFooterGroups.set(inner.querySelector('.group-add-row'), group);
         body.appendChild(inner);
       }
     }
@@ -1693,7 +1691,7 @@
       + `${buildColGroup(cols)}
       <caption>${T.groupCaption} ${esc(groupLabel)}</caption>
       <tbody>${tbody}</tbody>
-      <tfoot><tr>${footer}</tr>${typeof salaryGroupLessonPreviews === 'function' ? salaryGroupLessonPreviews(group, cols) : ''}</tfoot>
+      <tfoot><tr>${footer}</tr>${groupLessonPreviews(group, cols)}</tfoot>
     </table></div>`;
   }
 
@@ -1937,7 +1935,7 @@
     const redoLabel = redoEntry
       ? `${T.redo} ${redoEntry.label} (Ctrl/Cmd+Y)`
       : T.nothingToRedo;
-    const busy = cellHistoryBusy || (typeof salaryFooterWritesActive === 'function' && salaryFooterWritesActive());
+    const busy = cellHistoryBusy || footerWritesActive();
     btnUndo.disabled = busy || !undoEntry;
     btnRedo.disabled = busy || !redoEntry;
     btnUndo.title = undoLabel;
@@ -2032,7 +2030,7 @@
   }
 
   async function replayCellHistory(direction) {
-    if (cellHistoryBusy || (typeof salaryFooterWritesActive === 'function' && salaryFooterWritesActive())) return;
+    if (cellHistoryBusy || footerWritesActive()) return;
     const isUndo = direction === 'undo';
     const source = isUndo ? cellUndoStack : cellRedoStack;
     const destination = isUndo ? cellRedoStack : cellUndoStack;
@@ -3327,33 +3325,6 @@
     return { enabled: !reason, col, type, value, reason };
   }
 
-  async function getNewRowFields(context, group) {
-    if (context.fields) return context.fields;
-    const fields = { [context.col]: context.value };
-    // The outer student selection is applied by Grist before onRecords.
-    // Inherit only this known parent field, never unrelated common values.
-    const studentCols = allColumns.filter(col => /^(students?|students?_name)$/i.test(col));
-    if (studentCols.length !== 1 || studentCols[0] === context.col) return fields;
-    const studentCol = studentCols[0];
-    const records = allRecords;
-    const sample = group.records[0];
-    const student = sample && sample[studentCol];
-    if (student == null || student === '') return fields;
-    if (!records.every(rec => JSON.stringify(rec[studentCol]) === JSON.stringify(student)))
-      return fields;
-    if (!writableColumnIds.includes(studentCol))
-      throw new Error(`The student field "${studentCol}" is read-only; a new row cannot be assigned to this student.`);
-    const raw = await grist.viewApi.fetchSelectedRecord(Number(sample.id), {
-      cellFormat: 'typed', expandRefs: false, includeColumns: 'all',
-    });
-    if (allRecords !== records || parseGroupBy(groupBy).col !== context.col)
-      throw new Error('The selected student or grouping changed. Please click + again.');
-    if (!raw || !Object.prototype.hasOwnProperty.call(raw, studentCol))
-      throw new Error(`Cannot read the stored student value from "${studentCol}".`);
-    fields[studentCol] = normalizeTypedCell(raw[studentCol]);
-    return fields;
-  }
-
   function storedRowMatchesFields(stored, index, fields) {
     return index != null && index >= 0 && Object.entries(fields).every(([col, value]) => {
       if (!Object.hasOwn(stored, col)) return false;
@@ -3362,49 +3333,6 @@
         ? normalizeCellValueForWrite(val, type) : normalizeTypedCell(val);
       return JSON.stringify(normalize(stored[col][index])) === JSON.stringify(normalize(value));
     });
-  }
-
-  async function addRecordToGroup(button, groupKey) {
-    if (typeof salaryQueueLesson === 'function') return salaryQueueLesson(button);
-    if (cellHistoryBusy) return;
-    cellHistoryBusy = true;
-    updateCellHistoryControls();
-    button.disabled = true;
-    button.classList.add('saving');
-    try {
-      await getWritableColumnIds();
-      const group = getGroups().flatMap(parent => parent.children || [parent])
-        .find(candidate => candidate.key === groupKey);
-      if (!group) throw new Error('The destination group is no longer available');
-      const context = getAddRowContext(group);
-      if (!context.enabled) throw new Error(context.reason);
-      const label = group.key === '\x00__empty__' ? T.emptyGroup : String(group.label);
-      const detail = `column=${context.col} · target=${label} · type=${context.type}`;
-      const fields = await getNewRowFields(context, group);
-      recordActionDiagnostic('Add row', 'start', detail);
-      const tableId = await activeTableOps().getTableId();
-      const result = await grist.docApi.applyUserActions([
-        ['AddRecord', tableId, null, fields],
-      ], { parseStrings: false });
-      const createdId = validRecordId(result && result.retValues && result.retValues[0]);
-      rememberHistoryEntry({ kind: 'create', label: 'Add row', tableId, id: createdId, fields });
-      // Verify stored data, rather than treating a returned ID as proof that
-      // the group assignment survived host defaults or document triggers.
-      const stored = await grist.docApi.fetchTable(tableId);
-      const index = stored.id.indexOf(createdId);
-      if (!storedRowMatchesFields(stored, index, fields))
-        throw new Error(`Record ${createdId} was created, but Grist did not retain the assigned field values. Check column defaults, formulas, or triggers before adding another row.`);
-      queueRowAnimation(createdId, 'row-enter', 950);
-      recordActionDiagnostic('Add row', 'ok', `${detail} · created=${createdId}`);
-      showToast(`${T.addRow}: ${label}`, 'success');
-    } finally {
-      cellHistoryBusy = false;
-      updateCellHistoryControls();
-      if (button.isConnected) {
-        button.disabled = false;
-        button.classList.remove('saving');
-      }
-    }
   }
 
   // Writing even an empty reference can turn a fresh Grist formula column into data.
@@ -3587,8 +3515,8 @@
     if (e.target.closest('.cell-fill-handle')) return;
     const addButton = e.target.closest('.group-add-row[data-group-key]');
     if (addButton && content.contains(addButton) && !addButton.disabled) {
-      addRecordToGroup(addButton, decodeURIComponent(addButton.dataset.groupKey))
-        .catch(err => showToast(actionErrorMessage('Add row', err)));
+      try { queueLesson(addButton); }
+      catch (error) { showToast(actionErrorMessage('Add row', error)); }
       return;
     }
     const btn = e.target.closest('button[data-act]');

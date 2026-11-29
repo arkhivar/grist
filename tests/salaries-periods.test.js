@@ -1641,7 +1641,7 @@ async function main() {
           const button = week().querySelector('.group-add-row');
           assert(!button.disabled, 'the footer must accept another click before Grist replies');
           button.click();
-          const pending = [...week().querySelectorAll('tr.salary-pending-lesson')];
+          const pending = [...week().querySelectorAll('tr.pending-lesson')];
           assert.equal(pending.length, click + 1, 'each click immediately shows its own pending lesson');
           for (const row of pending) {
             assert(!row.hasAttribute('data-record-id'), 'pending lesson is exposed as an editable record');
@@ -1656,7 +1656,7 @@ async function main() {
         await waitFor(() => h.calls.creates.length === 3 && newIds().length === 3 && !undo.disabled,
           'all three acknowledged lessons');
         assert.deepEqual([...flashes], []);
-        assert(!week().querySelector('.salary-pending-lesson'));
+        assert(!week().querySelector('.pending-lesson'));
         assert.deepEqual(h.paymentIds(), paymentIds);
         for (const id of newIds()) assert.equal(h.work(id).closest('.group'), week());
         const extraReads = h.calls.fetches.slice(fetchStart);
@@ -1688,10 +1688,10 @@ async function main() {
     h.select(7);
     try {
       assert(h.payment(1002), 'same-teacher refresh temporarily removed an existing payment');
-      assert.equal(month().querySelectorAll('.salary-pending-lesson').length, 1);
+      assert.equal(month().querySelectorAll('.pending-lesson').length, 1);
       await tick();
       assert(h.payment(1002));
-      assert.equal(month().querySelectorAll('.salary-pending-lesson').length, 1);
+      assert.equal(month().querySelectorAll('.pending-lesson').length, 1);
     } finally {
       gate.release();
       await tick();
@@ -1733,13 +1733,13 @@ async function main() {
       'original Grist error');
     assert.deepEqual(h.classIds(), []);
     assert.deepEqual(h.paymentIds(), [1007]);
-    assert.equal(month().querySelectorAll('.salary-pending-lesson').length, 1, 'only the queued lesson remains');
+    assert.equal(month().querySelectorAll('.pending-lesson').length, 1, 'only the queued lesson remains');
     assert(h.doc.getElementById('btn-undo').disabled, 'failed write entered history');
     next.release();
     await waitFor(() => h.work(14)?.closest('.group') === month() && !h.doc.getElementById('btn-undo').disabled,
       'the next accepted click after the first write failed');
     assert.equal(h.calls.creates.length, 1);
-    assert(!month().querySelector('.salary-pending-lesson'));
+    assert(!month().querySelector('.pending-lesson'));
   });
 
   await test('a lesson acknowledged after switching teachers stays with the teacher who clicked', {}, async h => {
@@ -1750,7 +1750,7 @@ async function main() {
     h.calendarMonth('September 2026').querySelector('.group-add-row').click();
     h.select(8);
     await waitFor(() => h.status() === '1 payment' && h.payment(1007), 'new teacher selection');
-    assert(!h.doc.querySelector('.salary-pending-lesson'));
+    assert(!h.doc.querySelector('.pending-lesson'));
     gate.release();
     await waitFor(() => h.calls.creates.length === 2, 'old teacher write acknowledgements');
     for (const { fields } of h.calls.creates) assert.deepEqual(fields.t, ['L', 7]);

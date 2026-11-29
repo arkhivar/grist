@@ -76,9 +76,12 @@ Reference Lists collect the selected pills and commit with **Save**. Formula
 cells are read-only. Salaries shares two period columns across the grid.
 Picking a month or week edits the lesson or payment on that row.
 
-In Salaries, **+** creates a blank lesson for the selected teacher on the
-first day of the displayed month. A month containing only payments offers
-the same control as a month with lessons.
+Each click on the group footer **+** adds one lesson. Pending rows appear
+below the button so it stays under the pointer for the next click.
+In Sprints, the lesson uses the selected student, the clicked sprint and the
+first day of its earliest lesson’s month. In Salaries, it uses the selected
+teacher and the first day of the displayed month. A month containing only
+payments offers the same control as a month with lessons.
 
 Session Undo and Redo cover cell edits, paste, fill, and rows added from a group
 footer. A range operation is one history step. Grist’s document history handles

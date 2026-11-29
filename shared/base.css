@@ -772,6 +772,8 @@
       width: 46px; min-width: 46px; padding: 2px 6px; text-align: center;
     }
     .row-grip,
+    .pending-lesson td { color: var(--muted); background: var(--group-stripe); }
+    .pending-lesson-status { text-align: center; font-family: var(--mono); }
     .group-add-row {
       display: inline-grid; place-items: center;
       width: 30px; height: 28px; padding: 0;

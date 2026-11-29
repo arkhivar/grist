@@ -47,7 +47,8 @@ async function test(name, fn) {
 
 const flush = () => new Promise(r => setTimeout(r, 0));
 async function waitFor(cond, what) {
-  for (let i = 0; i < 100; i++) {
+  const deadline = Date.now() + 2500;
+  while (Date.now() < deadline) {
     if (cond()) return;
     await flush();
   }
@@ -57,15 +58,17 @@ async function waitFor(cond, what) {
 // Everything runs inside main(): top-level await would make Node treat this
 // CommonJS file as an ES module (auto module detection in Node ≥ 20.19).
 async function main() {
+const html = read('sprints.html');
+const scripts = [...html.matchAll(/<script src="([^"]+)"/g)]
+  .map(match => match[1]).filter(src => !/^https?:/.test(src)).map(src => src.split('?')[0]);
 
 // ── Syntax check of the widget sources (node --check) ────────
 await test('syntax: node --check shared helpers and Sprints sources', async () => {
-  for (const f of ['shared/dates.js', 'shared/core.js', 'shared/navigation.js', 'widgets/sprints/app.js', 'widgets/sprints/actions.js'])
+  for (const f of scripts)
     execFileSync(process.execPath, ['--check', path.join(ROOT, f)]);
 });
 
 // ── Build the DOM and evaluate the widget ────────────────────
-const html = read('sprints.html');
 const dom = new JSDOM(html, {
   url: 'https://arkhivar.github.io/grist/sprints.html',
   runScripts: 'outside-only',     // we evaluate the widget ourselves
@@ -140,14 +143,8 @@ win.grist = {
 };
 
 // ONE eval: the classic scripts share the global lexical scope.
-win.eval(
-  read('shared/dates.js') + '\n;\n' +
-  read('shared/core.js') + '\n;\n' +
-  read('shared/references.js') + '\n;\n' +
-  read('shared/navigation.js') + '\n;\n' +
-  read('widgets/sprints/app.js') + '\n;\n' +
-  read('widgets/sprints/actions.js')
-);
+const widgetScript = scripts.map(read).join('\n;\n');
+win.eval(widgetScript);
 
 // ── Helpers against the live DOM ─────────────────────────────
 function click(el, mods = {}) {
@@ -264,9 +261,7 @@ await test('A5a: Reference metadata gives a linked label a pill without boxing t
       } },
       viewApi: {},
     };
-    refWin.eval(read('shared/dates.js') + '\n;\n' + read('shared/core.js') + '\n;\n' + read('shared/references.js') + '\n;\n' + read('shared/navigation.js') + '\n;\n'
-      + read('widgets/sprints/app.js') + '\n;\n'
-      + read('widgets/sprints/actions.js'));
+    refWin.eval(widgetScript);
     const linkedRecord = { id: 101, students: 'A. Student', performance: 'ordinary text', sprint: 'Sprint 1' };
     refOnRecords([linkedRecord]);
     refOnOptions({}, { accessLevel: 'full' });
@@ -434,7 +429,7 @@ await test('D12: group footer plus creates a row seeded with its group value', a
   assert(addButton.querySelector('.add-row-icon'), 'add-row plus icon missing');
   const before = calls.actions.length;
   click(addButton);
-  await waitFor(() => calls.actions.length === before + 1 && !addButton.disabled, 'verified group footer row create');
+  await waitFor(() => calls.actions.length === before + 1 && !doc.querySelector('[data-lesson-preview]'), 'verified group footer row create');
   const [actions, options] = calls.actions[calls.actions.length - 1];
   assertEq(JSON.stringify(actions[0][3]), JSON.stringify({ sprint: 'Sprint 13' }),
     'new row grouping field');
@@ -461,7 +456,7 @@ await test('D: empty-group creation and failed assignment verification', async (
   assert(emptyButton, 'empty group add button missing');
   const before = calls.actions.length;
   click(emptyButton);
-  await waitFor(() => calls.actions.length === before + 1 && !emptyButton.disabled, 'empty group creation');
+  await waitFor(() => calls.actions.length === before + 1 && !doc.querySelector('[data-lesson-preview]'), 'empty group creation');
   assertEq(createdGroupValue, null, 'empty group value');
   onRecordsCb(RECORDS);
   const originalFetch = win.grist.docApi.fetchTable;
@@ -491,7 +486,7 @@ await test('D: linked student and sprint are both saved, using the raw reference
     const button = doc.querySelector('.group-add-row');
     const before = calls.actions.length;
     click(button);
-    await waitFor(() => calls.actions.length === before + 1 && !button.disabled, 'linked row creation');
+    await waitFor(() => calls.actions.length === before + 1 && !doc.querySelector('[data-lesson-preview]'), 'linked row creation');
     assertEq(createdFields.sprint, 'Sprint 13', 'sprint inherited');
     assertEq(createdFields.students, 42, 'raw student reference inherited');
     assert(!Object.prototype.hasOwnProperty.call(createdFields, 'count'), 'unrelated fields copied');
@@ -618,16 +613,16 @@ await test('F16: custom picker converts selected VLAT date and time to UTC stora
 
 // ── G. Smoke ─────────────────────────────────────────────────
 await test('G17: sprints.html loads the shared editors and widget scripts once', async () => {
-  for (const f of ['shared/dates.js', 'shared/core.js', 'shared/references.js', 'shared/navigation.js', 'widgets/sprints/app.js', 'widgets/sprints/actions.js'])
+  for (const f of ['shared/dates.js', 'shared/core.js', 'shared/references.js', 'shared/navigation.js', 'shared/lesson-creation.js', 'widgets/sprints/lesson-creation.js', 'widgets/sprints/app.js', 'widgets/sprints/actions.js'])
     assert(html.includes(`<script src="${f}?`), `sprints.html missing script tag for ${f}`);
   const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(match => match[1]);
   assertEq(new Set(scripts).size, scripts.length, 'duplicate script tag');
 });
 
 await test('G18: live badge and every cache key use the same release version', async () => {
-  const versions = [...html.matchAll(/(?:src|href)="(?:shared\/(?:base\.css|dates\.js|core\.js|references\.js|navigation\.js)|widgets\/sprints\/(?:app|actions)\.js)\?v=([^"&]+)/g)]
+  const versions = [...html.matchAll(/(?:src|href)="(?:shared|widgets)\/[^"?]+\?v=([^"&]+)"/g)]
     .map(match => match[1]);
-  assertEq(versions.length, 7, 'versioned asset count');
+  assertEq(versions.length, 9, 'versioned asset count');
   assert(versions.every(version => version === versions[0]), 'asset cache keys differ');
   assertEq(doc.getElementById('version-badge').textContent, `v${versions[0]}`, 'version badge');
 });
@@ -862,7 +857,7 @@ await test('K: created rows can be undone and redone with the same ID and studen
   let before = calls.actions.length;
   const button = doc.querySelector('.group-add-row');
   click(button);
-  await waitFor(() => calls.actions.length === before + 1 && !button.disabled, 'undoable creation');
+  await waitFor(() => calls.actions.length === before + 1 && !doc.getElementById('btn-undo').disabled, 'undoable creation');
   assert(doc.getElementById('btn-undo').title.includes('Add row'), 'creation absent from history');
   const fields = { ...createdFields };
   before = calls.actions.length;

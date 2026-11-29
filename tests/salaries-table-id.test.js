@@ -81,7 +81,7 @@ async function fixture(mode, tableId = 'ALL_ATT', tableIds = [tableId, 'Performa
   };
   win.eval([
     'widgets/salaries/config.js', 'shared/dates.js', 'shared/core.js',
-    'widgets/salaries/attendance.js', 'shared/references.js', 'widgets/salaries/expenses.js',
+    'widgets/salaries/attendance.js', 'shared/references.js', 'widgets/salaries/expenses.js', 'shared/lesson-creation.js', 'widgets/salaries/lesson-creation.js',
     'widgets/sprints/app.js', 'widgets/sprints/actions.js',
   ].map(read).join('\n;\n'));
   onOptions({}, { accessLevel: 'full' });

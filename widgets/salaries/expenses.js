@@ -352,7 +352,7 @@ function salaryIsSameClassSelection(selectedRecords) {
 function salaryReceiveClassSelection(selectedRecords) {
   const same = salaryIsSameClassSelection(selectedRecords);
   salaryLastSelectedRecords = selectedRecords;
-  if (same && typeof salaryFooterWritesActive === 'function' && salaryFooterWritesActive(salaryClassSelectionKey)) {
+  if (same && footerWritesActive(salaryClassSelectionKey)) {
     salaryDeferredClassRefresh = true;
     return;
   }
@@ -365,7 +365,7 @@ function salaryReceiveClassSelection(selectedRecords) {
 }
 
 function salaryResumeFooterSelection() {
-  if (!salaryDeferredClassRefresh || salaryFooterWritesActive(salaryClassSelectionKey)) return;
+  if (!salaryDeferredClassRefresh || footerWritesActive(salaryClassSelectionKey)) return;
   salaryDeferredClassRefresh = false;
   salaryReceiveClassSelection(salaryLastSelectedRecords);
 }
@@ -384,7 +384,7 @@ async function salaryLoadCreatedLessons(entries, selectionKey) {
     let applied = false;
     if (current() && request === salaryClassColumnsRequest) {
       await salaryLoadClassColumns(salaryLastSelectedRecords, records => {
-        salaryApplyCreatedLessons(records, entries);
+        applyCreatedLessons(records, entries);
         applied = true;
       }, { keepPayments: true, storedClasses: classes });
     }
