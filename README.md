@@ -149,7 +149,8 @@ With an empty or missing `displayNum`, a valid period shows its month name
 or ISO week.
 
 Click a period cell to select it, then click again or press **Enter** or **F2**.
-The picker shows the code beside the full month name or week date range.
+The picker shows the code beside the full month name or a short week range,
+such as `26-40w   (Sep 28 - Oct 4)`. You can also search by ISO week or date.
 Typing `novemb` finds **November 2026** just as typing `26-11` finds its code.
 Choose a period to assign it, or use **Clear** to remove the link. The widget saves the
 assignment to that record and updates its group and subtotals.

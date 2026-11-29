@@ -121,9 +121,10 @@ changes beyond this widget session.
   and class counts each have their own aligned subtotal. Payment grips select
   ledger rows. The `forMonth` and `forWeek` columns appear after `count` by
   default. A period pill uses the registry's compact `displayNum` code.
-  In period pickers, align the code on the left and its descriptive label
-  beside it. A partial search matches either. The week heading edits the
-  shared default month for everyone using that week.
+  In period pickers, align the code on the left and its full month name or
+  short week range in parentheses, as in `26-40w   (Sep 28 - Oct 4)`.
+  A partial search matches either. The week heading edits the shared default
+  month for everyone using that week.
 - **Filters** uses the same typography, colors, and compact controls for
   live name search, typed conditions, and recent-student chips. It links
   matching rows into Grist’s selection chain. Recent students are personal to

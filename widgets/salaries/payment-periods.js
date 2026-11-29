@@ -1,4 +1,8 @@
 // A single period column has separate Attendance and Transactions edit targets.
+const salaryWeekPickerDate = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', timeZone: 'UTC',
+});
+
 function salaryOpenRecordPeriod(id, col, anchor) {
   const selection = salaryClassSelectionKey, view = salaryPeriodView;
   const field = salaryIsPaymentPeriodColumn(col) ? salaryPaymentPeriodFields[col] : col;
@@ -11,21 +15,25 @@ function salaryOpenRecordPeriod(id, col, anchor) {
 }
 
 function salaryPeriodMatchesQuery(period, query) {
-  return `${period.displayNum || ''} ${period.label}`.toLocaleLowerCase().includes(query);
+  const code = period.displayNum || period.isoKey || '';
+  const range = period.pickerRange ? `${period.pickerRange} ` : '';
+  return `${code} ${range}${period.label}`.toLocaleLowerCase().includes(query);
 }
 
 function salarySetPeriodOptionLabel(option, period) {
-  if (!period.displayNum || period.displayNum === period.label) {
-    option.textContent = period.label;
+  const codeText = period.displayNum || period.isoKey;
+  const detail = period.pickerRange || period.label;
+  if (!codeText || codeText === detail) {
+    option.textContent = detail;
     return;
   }
   option.classList.add('salary-period-option');
   const code = document.createElement('span');
-  code.textContent = period.displayNum;
+  code.textContent = codeText;
   const description = document.createElement('span');
-  description.textContent = period.label;
+  description.textContent = detail;
   option.append(code, ' ', description);
-  option.title = `${period.displayNum} ${period.label}`;
+  option.title = `${codeText} ${detail}`;
 }
 
 async function salaryReadPeriodChoices(tableId, field, reads = {}) {
@@ -96,8 +104,15 @@ function salaryRequireCurrentPeriodRow(recordId, col, teacherIds) {
 }
 
 async function salaryRecordPeriodEditInfo(recordId, col) {
-  const { choices, before, teacherIds } = await salaryReadRecordPeriod(recordId, col);
+  const { field, choices, before, teacherIds } = await salaryReadRecordPeriod(recordId, col);
   salaryRequireCurrentPeriodRow(recordId, col, teacherIds);
+  if (field === 'forWeek') {
+    for (const week of choices) {
+      const monday = salaryWeekPickerDate.format(week.startSec * 1000);
+      const sunday = salaryWeekPickerDate.format((week.endSec - 86400) * 1000);
+      week.pickerRange = `(${monday} - ${sunday})`;
+    }
+  }
   const reference = salaryPeriodReference(before.value);
   return { choices, currentId: reference.valid ? reference.id : null, before };
 }

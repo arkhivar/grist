@@ -751,16 +751,19 @@ async function main() {
 
   await test('Weekly searches codes, ISO weeks and dates, saves raw payment links and offers named month choices',
     { classPeriodTypes: classPeriods, view: 'payroll', registryDisplayNums: true }, async h => {
+      h.weeks.weekStart[3] = sec('2026-12-28');
+      h.weeks.weekEnd[3] = sec('2027-01-04');
       await h.loaded();
       h.expandAll();
       await openPaymentPeriod(h, 1001, 'forWeek');
       assert(searchPeriodOptions(h, 'ref', '').every(option => !/#\d+/.test(option.textContent)));
-      for (const partial of ['26-40W', '2026-w40', '2026-09-28']) {
+      assert.equal(searchPeriodOptions(h, 'ref', '26-41w')[0].textContent, '26-41w (Oct 5 - Oct 11)');
+      assert.equal(searchPeriodOptions(h, 'ref', 'jan 3')[0].textContent, '2026-W53 (Dec 28 - Jan 3)');
+      for (const partial of ['26-40W', '2026-w40', '2026-09-28', '2026-10-04', 'sEp 28']) {
         const results = searchPeriodOptions(h, 'ref', partial);
         assert.equal(results.length, 1);
         const parts = [...results[0].children].map(span => span.textContent.trim());
-        assert.equal(parts[0], '26-40w');
-        assert.match(parts[1], /2026-W40.*2026-09-28.*2026-10-04/);
+        assert.deepEqual(parts, ['26-40w', '(Sep 28 - Oct 4)']);
       }
       chooseRegistryPeriod(h, '26-40w');
       await waitFor(() => h.payment(1001)?.closest('.group') === h.leaf('payroll-week:102')
