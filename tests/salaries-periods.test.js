@@ -1181,6 +1181,38 @@ async function main() {
       assert.equal(h.payment(1002).closest('.group'), h.calendarMonth('July 2026'));
     });
 
+  await test('Backspace clears the focused payment period and Undo restores the raw links on Transactions',
+    { transactionMonthType: 'RefList:MonthRegistry', monthRefs: [0, ['L', 201], 0, 0, 0, 0, 0],
+      classPeriodTypes: classPeriods }, async h => {
+      h.transactions.id[1] = 11; // Same row ID and field name as a visible class.
+      h.attendance.forMonth[0] = 204;
+      await h.loaded();
+      const button = () => h.payment(11)?.querySelector('[data-payment-period="forMonth"] button');
+      button().focus();
+      const press = options => button().dispatchEvent(new h.win.KeyboardEvent('keydown',
+        { key: 'Backspace', bubbles: true, cancelable: true, ...options }));
+      press({ repeat: true });
+      press({ ctrlKey: true });
+      await tick();
+      assert.deepEqual(h.calls.writes, []);
+      assert.equal(press({}), false, 'Backspace should be consumed by the focused payment cell');
+      await waitFor(() => h.doc.activeElement === button()
+        && h.payment(11)?.closest('.group') === h.calendarMonth('July 2026'), 'cleared payment regrouped and focused');
+      assert(h.doc.getElementById('salary-ref-editor').hidden);
+      h.doc.getElementById('btn-undo').click();
+      await waitFor(() => h.payment(11)?.closest('.group') === h.calendarMonth('June 2026'), 'undone payment clear');
+      assert.deepEqual(h.calls.writes.map(({ table, id, fields }) => [table, id, fields]),
+        [['Transactions', 11, { forMonth: ['L'] }], ['Transactions', 11, { forMonth: ['L', 201] }]]);
+      assert.equal(h.attendance.forMonth[0], 204);
+      h.transactions.forMonth[1] = ['L', 203]; // An external edit arrived before a widget refresh.
+      button().focus();
+      press({});
+      await waitFor(() => h.doc.getElementById('toast').textContent.includes('period changed in Transactions'),
+        'stale visible period rejected');
+      assert.deepEqual(h.transactions.forMonth[1], ['L', 203]);
+      assert.equal(h.calls.writes.length, 2);
+    });
+
   await test('a refused payment edit reports the ledger error and preserves the row and totals', {}, async h => {
     await h.loaded();
     await openPaymentPeriod(h, 1002, 'forMonth');

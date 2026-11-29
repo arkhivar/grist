@@ -101,6 +101,7 @@ changes beyond this widget session.
 | In-cell editor or picker | Escape | Discard the draft and close the editor |
 | DateTime calendar | Arrow keys / Page Up or Down | Move by day or week / change month |
 | Selected cell or range | Ctrl/Cmd + C or V | Copy or paste compatible data |
+| Selected writable cell or range | Backspace | Clear contents in one Undo step |
 | Grid history | Ctrl/Cmd + Z | Undo the last widget operation |
 | Grid history | Ctrl/Cmd + Y or Ctrl/Cmd + Shift + Z | Redo |
 | Focused column header | Alt + Left / Right | Reorder the column |

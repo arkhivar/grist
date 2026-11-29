@@ -481,6 +481,11 @@ opens the editor when that field supports direct editing. Copy/paste uses the
 underlying typed value for scalar fields when the copy originated in this
 widget. Linked cells copy the record names, keeping each list item separate.
 
+Press **Backspace** to clear a selected cell. For a rectangle, every cell must
+be writable, and **Ctrl/Cmd+Z** restores the whole selection's values in one
+step. In Salaries, Backspace also clears a focused payment month or week.
+Inside a text editor, Backspace deletes text at the caret as usual.
+
 **Shift-click** extends the selection to a rectangle. **Shift+Arrow keys** or
 dragging across cells (left or right mouse button) also extends the blue border.
 Cell text no longer receives the browser's text-selection highlight; text in

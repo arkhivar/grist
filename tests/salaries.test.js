@@ -331,8 +331,20 @@ async function main() {
   cell('weekday').click();
   key(cell('weekday'), 'F2');
   key(cell('weekday'), 'X');
+  key(cell('weekday'), 'Backspace');
+  await tick();
+  assert.equal(attendance.weekday[0], 'Tue', 'Backspace cleared a formula');
   assert.equal(doc.querySelector('td.cell-inline-editing'), null, 'salary formula Text became editable');
   assert(doc.getElementById('cell-editor').hidden);
+
+  cell('wage').click();
+  key(doc.activeElement, 'Backspace');
+  await waitFor(() => attendance.wage[0] === null && !doc.getElementById('btn-undo').disabled);
+  await waitFor(() => doc.activeElement === cell('wage'));
+  assert.equal(month('August 2026').querySelector('.group-sum[data-column="wage"]').textContent, '-200',
+    'clearing a class wage should update its month subtotal');
+  doc.getElementById('btn-undo').click();
+  await waitFor(() => attendance.wage[0] === -100 && !doc.getElementById('btn-redo').disabled);
 
   // DateTime keeps its VLAT calendar and regrouping while Text/Choice are in-cell.
   cell('datetime').click();
@@ -428,6 +440,12 @@ async function main() {
   assert(month('September 2026').querySelector('[data-expense-id="14"] .salary-payment-date')
     .textContent.includes('2026-09-02 10:00 (Wed)'), 'ISO Transactions.datetime lost its VLAT value');
   assert.equal(payment.cells[receivedIndex].textContent, '100');
+  const writesBeforePaymentKey = calls.updates.length;
+  payment.cells[receivedIndex].click();
+  key(payment.cells[receivedIndex], 'Backspace');
+  await tick();
+  assert.equal(calls.updates.length, writesBeforePaymentKey, 'payment amount key reached an Attendance cell');
+  assert.equal(transactions.amount[0], 100);
   assert.deepEqual([...payment.cells[performanceIndex].querySelectorAll('.cell-ref-pill')]
     .map(pill => pill.textContent), ['VP'], 'payment teacher needs a linked-record pill');
   assert.equal(payment.cells[performanceIndex].querySelector('[data-edit-kind]'), null,

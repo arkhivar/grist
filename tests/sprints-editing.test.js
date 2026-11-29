@@ -41,7 +41,7 @@ async function createWidget(options = {}, recordsFirst = false, fixture = {}) {
   style.textContent = read('shared/base.css');
   doc.head.appendChild(style);
   const rawRecords = new Map([
-    [1, { id: 1, datetime: 1784178000, [notesColumn]: longNote, students: 21,
+    [1, { id: 1, datetime: fixture.firstDateTime ?? 1784178000, [notesColumn]: longNote, students: 21,
       teachers: ['L', 7], formulaText: 'Formula note', formulaRef: 21, [sprintColumn]: '' }],
     [2, { id: 2, datetime: 1784178000, [notesColumn]: 'Second note', students: 22,
       teachers: ['L', 8], formulaText: 'Formula note', formulaRef: 22, [sprintColumn]: '' }],
@@ -424,6 +424,25 @@ async function main() {
     } finally { h.dom.window.close(); }
   });
 
+  await test('Backspace clears linked records, and Undo restores their raw IDs and original labels', async () => {
+    const h = await createWidget();
+    try {
+      h.select('students');
+      h.cell('teachers').dispatchEvent(new h.win.MouseEvent('click', { bubbles: true, shiftKey: true }));
+      h.key(h.doc.activeElement, 'Backspace');
+      await waitFor(() => !h.doc.getElementById('btn-undo').disabled, 'clear linked records');
+      assert.deepEqual(h.refPills('students'), []);
+      assert.deepEqual(h.refPills('teachers'), []);
+      const fields = index => JSON.parse(JSON.stringify(h.calls.actions[index].actions.map(action => action[3])));
+      assert.deepEqual(fields(0), [{ students: 0 }, { teachers: ['L'] }]);
+      h.doc.getElementById('btn-undo').click();
+      await waitFor(() => !h.doc.getElementById('btn-redo').disabled, 'restore linked records');
+      assert.deepEqual(fields(1), [{ students: 21 }, { teachers: ['L', 7] }]);
+      assert.deepEqual(h.refPills('students'), ['A. Student']);
+      assert.deepEqual(h.refPills('teachers'), ['VP']);
+    } finally { h.dom.window.close(); }
+  });
+
   await test('In-cell Text keeps native selection, clipboard, composition and multiline typing', async () => {
     const h = await createWidget();
     try {
@@ -432,7 +451,7 @@ async function main() {
       input.value = 'First line\nSecond line';
       input.setSelectionRange(2, 7);
       for (const [key, modifiers] of [
-        ['ArrowLeft', {}], ['ArrowDown', { shiftKey: true }],
+        ['ArrowLeft', {}], ['ArrowDown', { shiftKey: true }], ['Backspace', {}],
         ['z', { ctrlKey: true }], ['Enter', { shiftKey: true }],
         ['Enter', { isComposing: true }],
       ]) {
@@ -638,6 +657,73 @@ async function main() {
     }
   });
 
+  await test('Backspace clears a selected Sprint, moves it to the empty group and supports Undo/Redo', async () => {
+    const h = await createWidget({}, false, { sprintType: 'Text', sprintValues: ['A', 'B'] });
+    try {
+      h.select('sprint');
+      for (const flags of [{ ctrlKey: true }, { metaKey: true }, { altKey: true },
+        { shiftKey: true }, { isComposing: true }, { repeat: true }])
+        h.key(h.doc.activeElement, 'Backspace', flags);
+      await tick();
+      assert.equal(h.calls.updates.length + h.calls.actions.length, 0, 'modified or repeating key cleared Sprint');
+
+      h.key(h.doc.activeElement, 'Backspace');
+      const undo = h.doc.getElementById('btn-undo');
+      const redo = h.doc.getElementById('btn-redo');
+      await waitFor(() => h.group('') && !undo.disabled, 'cleared grouped Sprint');
+      await waitFor(() => h.doc.activeElement === h.cell('sprint'), 'focus on cleared Sprint');
+      h.switchRecords([1, 2]);
+      assert.equal(h.cell('sprint').closest('.group'), h.group(''), 'Grist refresh restored the cleared value');
+      assert.equal(h.cell('sprint', 2).textContent, 'B');
+      undo.click();
+      await waitFor(() => h.group('A') && !redo.disabled, 'restored grouped Sprint');
+      assert.equal(h.cell('sprint').textContent, 'A');
+      redo.click();
+      await waitFor(() => h.group('') && !undo.disabled, 'cleared grouped Sprint again');
+      assertGroupCount(h, '', 1);
+    } finally { h.dom.window.close(); }
+  });
+
+  await test('Backspace clears a reverse selection as one undoable rectangle and protects a mixed read-only range', async () => {
+    const firstDateTime = 1784178043;
+    const h = await createWidget({}, false, { firstDateTime });
+    try {
+      const extend = (col, id) => h.cell(col, id).dispatchEvent(new h.win.MouseEvent('click', {
+        bubbles: true, shiftKey: true,
+      }));
+      h.select('notes', 2);
+      extend('datetime', 1);
+      assert.equal(h.doc.querySelectorAll('td.cell-range').length, 4);
+      const dates = [1, 2].map(id => h.cell('datetime', id).textContent);
+      h.key(h.doc.activeElement, 'Backspace');
+      await waitFor(() => !h.doc.getElementById('btn-undo').disabled, 'clear selected rectangle');
+      assert.equal(h.calls.actions.length, 1, 'clear should send an atomic batch');
+      assert.equal(h.doc.activeElement, h.cell('notes', 2), 'clear moved the range anchor');
+      h.switchRecords([1, 2]);
+      for (const id of [1, 2]) {
+        assert(h.cell('notes', id).querySelector('.cell-null'), 'note survived the clear');
+        assert(h.cell('datetime', id).querySelector('.cell-null'), 'date survived the clear');
+      }
+      h.doc.getElementById('btn-undo').click();
+      await waitFor(() => !h.doc.getElementById('btn-redo').disabled, 'undo selected rectangle');
+      assert(h.doc.getElementById('btn-undo').disabled, 'range clear made multiple undo steps');
+      assert.equal(h.cell('notes', 1).textContent, longNote);
+      assert.equal(h.cell('notes', 2).textContent, 'Second note');
+      const restoredDate = h.calls.actions[1].actions.find(([, , id, fields]) => id === 1 && 'datetime' in fields);
+      assert.equal(restoredDate[3].datetime, firstDateTime, 'Undo lost seconds from the original DateTime');
+      assert.deepEqual([1, 2].map(id => h.cell('datetime', id).textContent), dates);
+
+      h.select('teachers', 1);
+      extend('formulaText', 1);
+      assert.equal(h.doc.querySelectorAll('td.cell-range').length, 2);
+      h.key(h.doc.activeElement, 'Backspace');
+      await tick();
+      assert.equal(h.calls.actions.length, 2, 'mixed range clear changed writable cells next to a formula');
+      assert.equal(h.calls.updates.length, 0);
+      assert.deepEqual(h.refPills('teachers'), ['VP']);
+    } finally { h.dom.window.close(); }
+  });
+
   await test('Grouped Text and Choice edits move rows to existing, new and empty groups with Undo/Redo', async () => {
     for (const sprintType of ['Text', 'Choice']) {
       const h = await createWidget({ editableColumns: [], columnVisibility: { sprint: true } },
@@ -709,6 +795,7 @@ async function main() {
         assert.equal(h.cell('sprint').dataset.cellWritable, 'false');
         assert.equal(h.cell('sprint').querySelector('.cell-edit-btn'), null);
         h.open('sprint'); h.key(h.cell('sprint'), 'F2'); h.key(h.cell('sprint'), 'X');
+        h.key(h.cell('sprint'), 'Backspace');
         assert(h.doc.getElementById('cell-editor').hidden);
         assert.equal(h.doc.querySelector('td.cell-inline-editing'), null);
         h.paste('sprint', 'Sprint New');

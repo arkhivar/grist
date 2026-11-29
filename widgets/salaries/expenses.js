@@ -6,7 +6,7 @@ let salaryPaymentsLoaded = false;
 // These source-qualified keys identify payment edits and pre-7.75 layout options.
 const salaryPaymentPeriodFields = { salary_forMonth: 'forMonth', salary_forWeek: 'forWeek' };
 let salaryAvailablePaymentColumns = [WIDGET_CONFIG.receivedColumn];
-let salaryWritablePaymentPeriodColumns = new Set();
+let salaryWritablePaymentPeriodTypes = new Map();
 let salaryPaymentMonthRegistry = null;
 let salaryPaymentWeekRegistry = null;
 let salaryWeekLabelsRequest = -1;
@@ -195,7 +195,7 @@ function salaryPaymentRowHtml(cols, row, dateColumn, teacherColumn) {
         return `<td class="cell-number salary-payment-amount"><span class="cell-display-value cell-num">${Number.isFinite(row.amount) ? esc(salaryAmount(row.amount)) : '—'}</span></td>`;
       if (salaryIsPeriodField(col) && salaryAvailablePaymentColumns.includes(col)) {
         const value = renderReferencePills([salaryPaymentPeriodCell(row, col).label]);
-        if (!salaryWritablePaymentPeriodColumns.has(col))
+        if (!salaryWritablePaymentPeriodTypes.has(col))
           return `<td data-payment-period="${col}">${value}</td>`;
         return `<td class="cell-editable" data-payment-period="${col}">`
           + `<button type="button" class="cell-edit-btn" data-edit-kind="payment-period"`
@@ -243,7 +243,13 @@ content.addEventListener('focusin', event => {
 });
 content.addEventListener('keydown', event => {
   const button = event.target.closest('button[data-edit-kind="payment-period"]');
-  if (!button || (event.key !== 'F2' && event.key !== 'Enter')) return;
+  if (!button) return;
+  if (isCellClearKey(event) && document.activeElement === button) {
+    event.preventDefault();
+    if (!event.repeat) salaryClearPaymentPeriod(button);
+    return;
+  }
+  if (event.key !== 'F2' && event.key !== 'Enter') return;
   event.preventDefault();
   button.click();
 });
@@ -610,7 +616,7 @@ async function salaryRefreshPayments(alreadyRendered = false, keepPayments = fal
       ? payments.map(row => salaryPeriodReference(row.monthRef)) : [];
     let assignedMonths = null;
     let displayedWeeks = null;
-    const writablePeriods = new Set();
+    const writablePeriods = new Map();
     const needsMonths = payroll || monthRefs.some(ref => ref.id > 0);
     if (needsMonths || (payments.length && salaryAvailablePaymentColumns.some(salaryIsPeriodField))) {
       const metadata = await salaryLoadPeriodMetadata().catch(error => {
@@ -622,7 +628,7 @@ async function salaryRefreshPayments(alreadyRendered = false, keepPayments = fal
       if (request !== salaryPaymentRequest) return;
       for (const field of Object.keys(salaryPeriodTargets)) {
         const meta = metadata && salaryRecordPeriodMeta(WIDGET_CONFIG.expensesTableId, field, metadata);
-        if (meta && !meta.isFormula && Array.isArray(expenses[field])) writablePeriods.add(field);
+        if (meta && !meta.isFormula && Array.isArray(expenses[field])) writablePeriods.set(field, meta.type);
       }
       if (needsMonths && salaryRecordPeriodMeta(WIDGET_CONFIG.expensesTableId, 'forMonth', metadata)) {
         const { months } = payrollPeriods || await salaryLoadMonthRegistry();
@@ -659,7 +665,7 @@ async function salaryRefreshPayments(alreadyRendered = false, keepPayments = fal
     salaryPaymentsByMonth = months;
     salaryPaymentMonthRegistry = assignedMonths;
     salaryPaymentWeekRegistry = displayedWeeks;
-    salaryWritablePaymentPeriodColumns = writablePeriods;
+    salaryWritablePaymentPeriodTypes = writablePeriods;
     salaryAllPayments = payments;
     salaryPaymentsLoaded = true;
     const presentIds = new Set(payments.map(row => String(row.id)));

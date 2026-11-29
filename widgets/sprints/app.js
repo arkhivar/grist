@@ -1891,7 +1891,7 @@
     'Text', 'Choice', 'Bool', 'Int', 'Numeric', 'Date', 'DateTime', 'Ref', 'RefList',
   ]);
   const CELL_HISTORY_LIMIT = 50;
-  let cellPasteRequest = 0;
+  let gridWriteRequest = 0;
 
   function cellColumnType(col) {
     return columnBaseType(writableColumnTypes[col] || columnTypes[col]);
@@ -2466,17 +2466,22 @@
       target.closest('input, textarea, select, [contenteditable="true"]'));
   }
 
-  async function writeCellValues(action, recordIds, col, value, referenceBefore = null) {
+  function isCellClearKey(event) {
+    return event.key === 'Backspace' && !event.isComposing
+      && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+  }
+
+  async function writeCellValues(action, recordIds, col, value, beforeValues = null) {
     if (cellHistoryBusy) return;
     const ids = [...new Set(recordIds.map(id => validRecordId(id)).filter(id => id != null))];
     if (!ids.length) return;
     const type = cellColumnType(col);
     const sourceRecords = allRecords;
-    if ((type === 'Ref' || type === 'RefList') && !referenceBefore) {
+    if ((type === 'Ref' || type === 'RefList') && !beforeValues) {
       try {
         const raw = await referenceWriteRecords(ids);
         if (sourceRecords !== allRecords || cellHistoryBusy) return;
-        referenceBefore = new Map(ids.map(id => [id, raw.get(id)[col]]));
+        beforeValues = new Map(ids.map(id => [id, cellHistoryValue(raw.get(id)[col], type, col)]));
       } catch (error) { showToast(actionErrorMessage(action, error)); return; }
     }
     const after = cellHistoryValue(value, type);
@@ -2484,13 +2489,13 @@
       const record = allRecords.find(item => Number(item.id) === id);
       return {
         id,
-        before: referenceBefore ? cellHistoryValue(referenceBefore.get(id), type, col)
+        before: beforeValues ? beforeValues.get(id)
           : record ? cellHistoryValue(record[col], type) : null,
         after,
       };
     }).filter(change => !cellValuesEqual(change.before, change.after));
     if (!changes.length) {
-      showToast('No cell changes to apply', 'success');
+      if (action !== 'Clear') showToast('No cell changes to apply', 'success');
       return;
     }
     const updates = changes.map(change => ({ id: change.id, fields: { [col]: change.after } }));
@@ -2507,12 +2512,14 @@
       applyCellChangesLocally(col, changes, 'after');
       rememberCellHistory(action, col, changes);
       recordActionDiagnostic(action, 'ok', detail);
-      showToast(action === 'Fill' ? `${changes.length} cells filled`
-        : action === 'Toggle checkbox' ? 'Checkbox updated' : 'Cell pasted', 'success');
+      if (action !== 'Clear')
+        showToast(action === 'Fill' ? `${changes.length} cells filled`
+          : action === 'Toggle checkbox' ? 'Checkbox updated' : 'Cell pasted', 'success');
       const regrouped = await prepareGroupingCellChanges(changes, col, periodEdit);
       render();
       if (regrouped) scrollRegroupedCellIntoView();
-      requestAnimationFrame(focusSelectedCell);
+      if (action !== 'Clear') requestAnimationFrame(focusSelectedCell);
+      else if (document.activeElement === document.body) focusSelectedCell();
     } catch (err) {
       showToast(actionErrorMessage(action, err));
     } finally {
@@ -2578,15 +2585,10 @@
     showToast(`${copiedCount} ${copiedCount === 1 ? 'cell' : 'cells'} copied`, 'success');
   }
 
-  async function pasteSelectedCell(e) {
+  function pasteSelectedCell(e) {
     if (!selectedCell || isClipboardInput(e.target) || !e.clipboardData) return;
     e.preventDefault();
     if (cellHistoryBusy) return;
-    const request = ++cellPasteRequest;
-    const sourceRecords = allRecords;
-    const anchor = { ...selectedCell };
-    const isCurrent = () => request === cellPasteRequest && sourceRecords === allRecords
-      && selectedCellMatches(anchor.recordId, anchor.col) && !cellHistoryBusy;
     const text = e.clipboardData.getData('text/plain');
     let packet = null;
     try {
@@ -2599,6 +2601,23 @@
       if (!Array.isArray(values) || !values.length || !Array.isArray(values[0]) ||
           !values[0].length || values.some(row => !Array.isArray(row) || row.length !== values[0].length))
         throw new Error('Paste requires a rectangular block of cells');
+      return writeGridSelection('Paste', values, Boolean(packet));
+    } catch (err) {
+      showToast(actionErrorMessage('Paste', err));
+    }
+  }
+
+  async function writeGridSelection(action, values, typed = false) {
+    if (cellHistoryBusy || !selectedCell) return;
+    const clearing = action === 'Clear';
+    const request = ++gridWriteRequest;
+    const sourceRecords = allRecords, anchor = selectedCell, endpoint = cellRangeEnd;
+    const initialFocus = document.activeElement;
+    const stillSelected = () => request === gridWriteRequest && sourceRecords === allRecords
+      && selectedCell === anchor && cellRangeEnd === endpoint
+      && (!clearing || document.activeElement === initialFocus);
+    const isCurrent = () => stillSelected() && !cellHistoryBusy;
+    try {
       const grid = selectedCellGrid();
       if (!grid.length) return;
       const rows = visibleCellRows();
@@ -2618,19 +2637,24 @@
         for (let c = 0; c < width; c++) {
           const target = rows[rowStart + r][colStart + c];
           const col = target.dataset.cellCol;
-          if (!isWritableCellColumn(col)) throw new Error('Paste blocked: "' + col + '" is read-only or unsupported');
+          if (!isWritableCellColumn(col)) throw new Error(`"${col}" is read-only or unsupported`);
           const type = cellColumnType(col);
           const input = values[r % values.length][c % values[0].length];
           const isReference = type === 'Ref' || type === 'RefList';
-          if (packet && (!input || (input.type !== type
+          if (typed && (!input || (input.type !== type
               && !(isReference && ['Text', 'Choice', 'Ref', 'RefList'].includes(input.type)))))
             throw new Error('Paste blocked: ' + (input && input.type) + ' cannot be pasted into ' + type);
-          const after = isReference ? await pastedReferenceValue(input, col, referenceReads, isCurrent)
-            : packet ? normalizeCellValueForWrite(input.value, type) : parsePastedCellText(input, type);
+          let after;
+          if (isReference) after = await pastedReferenceValue(input, col, referenceReads, isCurrent);
+          else after = typed ? normalizeCellValueForWrite(input.value, type) : parsePastedCellText(input, type);
           if (!isCurrent()) return;
           const id = validRecordId(target.dataset.cellId);
           const record = allRecords.find(item => Number(item.id) === id);
-          changes.push({ id, col, before: isReference ? undefined : cellHistoryValue(record[col], type), after });
+          // Clearing a DateTime must retain its original seconds for Undo.
+          let before;
+          if (!isReference) before = clearing && type === 'DateTime'
+            ? parseDateValueSec(record[col]) : cellHistoryValue(record[col], type);
+          changes.push({ id, col, before, after });
         }
       }
       const referenceChanges = changes.filter(change => ['Ref', 'RefList'].includes(cellColumnType(change.col)));
@@ -2641,39 +2665,43 @@
           change.before = cellHistoryValue(raw.get(change.id)[change.col], cellColumnType(change.col), change.col);
         });
       }
+      // Grist can deliver a blank field as null even for Text or Reference columns.
+      const meaningful = changes.filter(change => !(clearing && change.before == null)
+        && !cellValuesEqual(change.before, change.after));
+      if (clearing && !meaningful.length) return;
       // Preserve the existing single-cell path; rectangular writes use one atomic action bundle.
       if (changes.length === 1) {
-        await writeCellValues('Paste', [changes[0].id], changes[0].col, changes[0].after,
-          referenceChanges.length ? new Map([[changes[0].id, changes[0].before]]) : null);
+        const { id, col, after, before } = changes[0];
+        await writeCellValues(action, [id], col, after, new Map([[id, before]]));
         return;
       }
-      const meaningful = changes.filter(change => !cellValuesEqual(change.before, change.after));
       if (!meaningful.length) return;
       const periodEdit = classPeriodEditContext(meaningful);
       cellHistoryBusy = true;
       updateCellHistoryControls();
       try {
         const tableId = await activeTableOps().getTableId();
+        if (!stillSelected()) return;
         await grist.docApi.applyUserActions(meaningful.map(change =>
           ['UpdateRecord', tableId, change.id, { [change.col]: change.after }]), { parseStrings: false });
         meaningful.forEach(change => applyCellChangesLocally(change.col, [change], 'after'));
-        rememberHistoryEntry({ kind: 'range', label: 'Paste range', tableId, changes: meaningful });
-        if (classPeriodViewMatches(periodEdit)) {
+        rememberHistoryEntry({ kind: 'range', label: action + ' range', tableId, changes: meaningful });
+        if (!clearing && classPeriodViewMatches(periodEdit)) {
           selectedCell = { recordId: first.dataset.cellId, col: first.dataset.cellCol };
           const last = rows[rowStart + height - 1][colStart + width - 1];
           cellRangeEnd = { recordId: last.dataset.cellId, col: last.dataset.cellCol };
         }
         const regrouped = await prepareGroupingCellChanges(meaningful, null, periodEdit);
         render();
-        focusSelectedCell();
+        if (!clearing || document.activeElement === document.body) focusSelectedCell();
         if (regrouped) scrollRegroupedCellIntoView();
-        showToast(meaningful.length + ' cells pasted', 'success');
+        if (!clearing) showToast(meaningful.length + ' cells pasted', 'success');
       } finally {
         cellHistoryBusy = false;
         updateCellHistoryControls();
       }
     } catch (err) {
-      showToast(actionErrorMessage('Paste', err));
+      showToast(actionErrorMessage(action, err));
     }
   }
 
@@ -3623,6 +3651,11 @@
     if (isClipboardInput(e.target) || e.isComposing) return;
     const cell = e.target.closest('td.data-cell');
     if (!cell || !selectedCellMatches(cell.dataset.cellId, cell.dataset.cellCol)) return;
+    if (isCellClearKey(e)) {
+      e.preventDefault();
+      if (!e.repeat) writeGridSelection('Clear', [['']]);
+      return;
+    }
     const kind = editKindForColumn(cell.dataset.cellCol);
     if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1 && (kind === 'number' || kind === 'text')) {
       e.preventDefault();

@@ -105,7 +105,7 @@
     T.emptyNoDataTitle = 'No classes for this selection';
     T.emptyNoDataSub = 'Select a teacher in the linked Grist section.';
   }
-  const WIDGET_VERSION = '7.82';
+  const WIDGET_VERSION = '7.83';
   const sharedNumberFormatter = new Intl.NumberFormat(LOCALE, {
     useGrouping: false, maximumSignificantDigits: 15,
   });
@@ -362,6 +362,9 @@
   //    that parse into the same range. Strings without a timezone
   //    designator are interpreted as UTC.
   function isDateLikeColumn(col) {
+    // A declared date column keeps its type even when every selected value is cleared.
+    const type = (columnTypes[col] || '').split(':')[0];
+    if (type === 'Date' || type === 'DateTime') return true;
     if (dateLikeCache.has(col)) return dateLikeCache.get(col);
     let has = false;
     for (const r of allRecords) {

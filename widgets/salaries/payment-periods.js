@@ -14,6 +14,29 @@ function salaryOpenRecordPeriod(id, col, anchor) {
   });
 }
 
+async function salaryClearPaymentPeriod(button) {
+  if (cellHistoryBusy || salaryClassRowsLoading || salaryRefreshButton.disabled || !referenceEditor.hidden) return;
+  const recordId = Number(button.dataset.editId), col = button.dataset.editCol;
+  const field = salaryPaymentPeriodFields[col];
+  const type = salaryWritablePaymentPeriodTypes.get(field);
+  const row = salaryAllPayments.find(payment => Number(payment.id) === recordId);
+  if (!type || !row) return;
+  const raw = field === 'forMonth' ? row.monthRef : row.weekRef;
+  const before = { type, value: salaryPeriodHistoryValue(raw, type) };
+  const selection = salaryClassSelectionKey, view = salaryPeriodView;
+  const sameView = () => selection === salaryClassSelectionKey && view === salaryPeriodView;
+  try {
+    await salarySaveRecordPeriod(recordId, col, before, 0,
+      () => sameView() && document.activeElement === button);
+    // Regrouping replaces the focused button. Return focus only if it was lost.
+    if (sameView() && !selectedCell && document.activeElement === document.body)
+      content.querySelector(`button[data-edit-kind="payment-period"][data-edit-id="${recordId}"][data-edit-col="${col}"]`)
+        ?.focus({ preventScroll: true });
+  } catch (error) {
+    showToast(actionErrorMessage('Clear payment period', error));
+  }
+}
+
 function salaryPeriodMatchesQuery(period, query) {
   const code = period.displayNum || period.isoKey || '';
   const range = period.pickerRange ? `${period.pickerRange} ` : '';

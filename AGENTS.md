@@ -82,6 +82,8 @@ standard. Preserve it when extending editing or adding another widget:
   Typing replaces the selected value; Enter/F2 edits the existing value.
   Enter/click-away saves, Tab/Shift+Tab saves and moves, and Escape cancels.
   Text supports Shift+Enter for a newline and native selection/copy/paste.
+- Plain Backspace clears a selected writable cell or range in one Undo step.
+  Focused payment period buttons clear the corresponding Transactions link.
 - Keep the UI compact, preserve drafts and caret through refreshes, and retain
   cell ranges, copy/paste, and Undo/Redo. On payment rows, only writable period
   references have editors. Formula cells are read-only.
@@ -132,7 +134,7 @@ rows support edits to their period references. A toolbar button re-fetches Trans
 selection changes race-safe and never treat a failed expense fetch as zero
 payments.
 
-## Current state (v7.82)
+## Current state (v7.83)
 
 - Salaries has an optional persisted `salaryPeriodView`: `calendar` (default,
   Calendar months) or `payroll` (Weekly, with manual months containing ISO weeks).
@@ -401,7 +403,7 @@ payments.
 - Notifications use a persistent, fixed bottom-right live region outside
   `#content`; never put feedback in table flow or steal cell focus.
 - Test suite: `tests/sprints.test.js`, 65 checks, green.
-- `tests/sprints-editing.test.js` adds 27 checks with writable notes, Reference
+- `tests/sprints-editing.test.js` adds 30 checks with writable notes, Reference
   and Reference List metadata, formula protection, saved preferences, stale
   picker loads, and grouped Text/Choice editing, movement, history, paste,
   default visibility, saved visibility reloads, column layout reset, and
