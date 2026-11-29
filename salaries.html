@@ -6,9 +6,9 @@
   <title>Salaries — teacher salary counter (Grist widget)</title>
   <script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="shared/base.css?v=7.83">
-  <link rel="stylesheet" href="widgets/salaries/expenses.css?v=7.83">
-  <link rel="stylesheet" href="widgets/salaries/periods.css?v=7.83">
+  <link rel="stylesheet" href="shared/base.css?v=7.84">
+  <link rel="stylesheet" href="widgets/salaries/expenses.css?v=7.84">
+  <link rel="stylesheet" href="widgets/salaries/periods.css?v=7.84">
 </head>
 <body>
 <div id="app">
@@ -177,8 +177,12 @@
   <section class="cell-editor-dialog" id="cell-editor-dialog" role="dialog">
     <textarea id="cell-editor-text" spellcheck="true" wrap="off" rows="1" aria-label="Edit text" hidden></textarea>
     <input id="cell-editor-number" type="text" inputmode="decimal" autocomplete="off" aria-label="Edit number" hidden>
+    <div id="cell-editor-datetime" role="group" aria-label="Edit Vladivostok date and time" hidden>
+      <input id="cell-editor-date" type="text" placeholder="YYYY-MM-DD" aria-label="Vladivostok date, YYYY-MM-DD" aria-describedby="cell-editor-error" autocomplete="off" spellcheck="false">
+      <input id="cell-editor-time" type="text" placeholder="HH:mm" aria-label="Vladivostok time, HH:mm" aria-describedby="cell-editor-error" autocomplete="off" spellcheck="false">
+      <span id="cell-editor-weekday"></span>
+    </div>
     <div class="cell-editor-datetime" id="cell-editor-datetime-panel" hidden>
-      <input id="cell-editor-datetime" type="hidden">
       <div class="date-picker" id="date-picker" role="group" aria-label="Vladivostok date and time (VLAT)">
         <div class="date-picker-calendar">
           <div class="date-picker-nav">
@@ -248,19 +252,19 @@
   </footer>
 </section>
 
-<script src="widgets/salaries/config.js?v=7.83"></script>
-<script src="shared/dates.js?v=7.83"></script>
-<script src="shared/core.js?v=7.83"></script>
-<script src="widgets/salaries/attendance.js?v=7.83"></script>
-<script src="shared/references.js?v=7.83"></script>
-<script src="widgets/salaries/expenses.js?v=7.83"></script>
-<script src="widgets/salaries/periods.js?v=7.83"></script>
-<script src="widgets/salaries/payroll.js?v=7.83"></script>
-<script src="shared/lesson-creation.js?v=7.83"></script>
-<script src="widgets/salaries/lesson-creation.js?v=7.83"></script>
-<script src="widgets/salaries/payment-periods.js?v=7.83"></script>
-<script src="widgets/salaries/period-controls.js?v=7.83"></script>
-  <script src="widgets/sprints/app.js?v=7.83"></script>
-  <script src="widgets/sprints/actions.js?v=7.83"></script>
+<script src="widgets/salaries/config.js?v=7.84"></script>
+<script src="shared/dates.js?v=7.84"></script>
+<script src="shared/core.js?v=7.84"></script>
+<script src="widgets/salaries/attendance.js?v=7.84"></script>
+<script src="shared/references.js?v=7.84"></script>
+<script src="widgets/salaries/expenses.js?v=7.84"></script>
+<script src="widgets/salaries/periods.js?v=7.84"></script>
+<script src="widgets/salaries/payroll.js?v=7.84"></script>
+<script src="shared/lesson-creation.js?v=7.84"></script>
+<script src="widgets/salaries/lesson-creation.js?v=7.84"></script>
+<script src="widgets/salaries/payment-periods.js?v=7.84"></script>
+<script src="widgets/salaries/period-controls.js?v=7.84"></script>
+  <script src="widgets/sprints/app.js?v=7.84"></script>
+  <script src="widgets/sprints/actions.js?v=7.84"></script>
 </body>
 </html>

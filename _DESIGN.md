@@ -66,12 +66,15 @@ selection by drag or Shift-click, clipboard blocks, and vertical fill from
 the blue handle. Saving a change that moves the selected lesson reveals its
 destination group.
 
-Use anchored, non-blocking pickers for DateTime and linked records. The
-DateTime picker pairs a Monday-first calendar with a time rail. **OK** or
-clicking elsewhere saves the selected value. **Cancel** or **Escape** discards
-it. Display and edit DateTime in Vladivostok time (VLAT), including the local
-weekday on the grid and clipboard. Grist stores UTC values. Date-only fields
-use their UTC calendar date. A single Reference choice saves on selection.
+Use anchored, non-blocking pickers for DateTime and linked records. In a
+selected DateTime cell, clicking the date or time places the caret at that
+character. The in-cell editor, Monday-first calendar and scrollable time list
+share a draft. Derive the weekday from the date. **Enter**, **OK** or clicking
+elsewhere saves a valid draft. Keep invalid input available for correction.
+**Cancel** or **Escape** discards the draft. Display and edit DateTime in
+Vladivostok time (VLAT), including the local weekday on the grid and clipboard.
+Grist stores UTC values. Date-only fields use their UTC calendar date.
+A single Reference choice saves on selection.
 Reference Lists collect the selected pills and commit with **Save**. Keep a
 picker anchored to its cell through refresh, scroll and resize. Close it if
 the target disappears. Formula results are read-only.
@@ -102,9 +105,11 @@ each saved footer addition has its own step.
 | Grid selection | Shift + Arrow keys | Extend the rectangular selection |
 | Selected cell with an editor | Enter or F2 | Open the editor with the current value |
 | Selected Salaries checkbox | Space, Enter or F2 | Toggle a writable Boolean |
-| Selected inline-editable cell | Type | Start editing with a replacement value |
-| Inline editor | Enter or Ctrl/Cmd + Enter | Save the draft |
-| Inline editor | Tab / Shift + Tab | Save and move right / left |
+| Selected Text, Choice or number cell with an editor | Type | Start editing with a replacement value |
+| Text, Choice or number editor | Enter or Ctrl/Cmd + Enter | Save the draft |
+| Text, Choice or number editor | Tab / Shift + Tab | Save and move right / left |
+| DateTime input | Enter | Save the date and time together |
+| DateTime input | Tab | Move from the date to the time, then to the calendar |
 | Text or Choice editor | Shift + Enter | Insert a line break |
 | In-cell editor or picker | Escape | Discard the draft and close the editor |
 | DateTime calendar | Arrow keys / Page Up or Down | Move by day or week / change month |

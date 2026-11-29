@@ -4,6 +4,12 @@ Release notes for Sprints, Salaries and Filters. Older entries describe the
 controls, filenames and schemas in use at the time. For current setup and
 shortcuts, see the [README](README.md).
 
+## v7.84 — 2026-11-29
+
+- Sprints and Salaries let you edit a lesson's date or exact time directly
+  in the cell. Typing, choosing a calendar day and picking a time all update
+  the same draft. A refresh of the same selection preserves the text and caret.
+
 ## v7.83 — 2026-11-29
 
 - Backspace clears a selected writable cell or a wholly writable range in

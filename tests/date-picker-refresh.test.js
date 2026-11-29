@@ -31,7 +31,7 @@ async function fixture(widget) {
   const doc = win.document;
   const attendance = {
     id: [11, 12],
-    datetime: [sec('2026-09-01T00:00:00Z'), sec('2026-09-02T00:00:00Z')],
+    datetime: [sec('2026-09-01T00:00:00Z'), sec('2026-10-10T05:00:23Z')],
     performance: [['L', 7], ['L', 7]],
     wage: [100, 200],
     notes: ['First class', 'Second class'],
@@ -69,7 +69,10 @@ async function fixture(widget) {
     setOption() {},
     selectedTable: {
       getTableId: async () => salary ? 'Performance' : 'All_att',
-      update: async (record, writeOptions) => updateRow(record.id, record.fields, writeOptions),
+      update: async (record, writeOptions) => {
+        assert(!salary, 'a Salaries class edit must not update the selected teacher table');
+        await updateRow(record.id, record.fields, writeOptions);
+      },
     },
     viewApi: {},
     docApi: {
@@ -100,13 +103,8 @@ async function fixture(widget) {
       },
     },
   };
-  const scripts = salary ? [
-    'widgets/salaries/config.js', 'shared/dates.js', 'shared/core.js', 'widgets/salaries/attendance.js',
-    'shared/references.js', 'widgets/salaries/expenses.js', 'shared/lesson-creation.js', 'widgets/salaries/lesson-creation.js',
-    'widgets/sprints/app.js', 'widgets/sprints/actions.js',
-  ] : [
-    'shared/dates.js', 'shared/core.js', 'shared/references.js', 'shared/navigation.js', 'shared/lesson-creation.js', 'widgets/sprints/lesson-creation.js', 'widgets/sprints/app.js', 'widgets/sprints/actions.js',
-  ];
+  const scripts = [...doc.scripts].map(script => script.getAttribute('src'))
+    .filter(src => src && !/^https?:/.test(src)).map(src => src.split('?')[0]);
   win.eval(scripts.map(read).join('\n;\n'));
   const cell = (col = 'datetime', id = 11) =>
     doc.querySelector(`td[data-cell-id="${id}"][data-cell-col="${col}"]`);
@@ -126,7 +124,36 @@ function openPicker(h) {
   assert.equal(h.doc.getElementById('cell-editor').hidden, false, 'the second click must open the picker');
   h.doc.querySelector('.date-picker-day[data-date="2026-08-31"]').click();
   h.doc.querySelector('.date-picker-time-option[data-time="09:30"]').click();
-  assert.equal(h.doc.getElementById('cell-editor-datetime').value, '2026-08-31T09:30');
+  assert.equal(h.cell().querySelector('#cell-editor-date').value, '2026-08-31');
+  assert.equal(h.cell().querySelector('#cell-editor-time').value, '09:30');
+}
+
+function replaceDraftRange(h, input, start, end, text) {
+  input.focus();
+  input.setSelectionRange(start, end);
+  input.setRangeText(text, start, end, 'end');
+  input.dispatchEvent(new h.win.Event('input', { bubbles: true }));
+}
+
+function clickDisplayedTextAt(h, cell, part, offset) {
+  const display = cell.querySelector('.cell-edit-value');
+  const walker = h.doc.createTreeWalker(display, h.win.NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node && !node.textContent.includes(part)) node = walker.nextNode();
+  assert(node, `expected to find "${part}" in the displayed DateTime`);
+  // jsdom has no layout. Supply the native hit test for this character of the displayed text.
+  h.doc.caretPositionFromPoint = (x, y) => {
+    assert.equal(x, 92);
+    assert.equal(y, 14);
+    return { offsetNode: node, offset: node.textContent.indexOf(part) + offset };
+  };
+  node.parentElement.dispatchEvent(new h.win.MouseEvent('click', {
+    clientX: 92, clientY: 14, detail: 1, bubbles: true, cancelable: true,
+  }));
+}
+
+function pressKey(h, element, key) {
+  element.dispatchEvent(new h.win.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 }
 
 async function withFixture(widget, check) {
@@ -149,6 +176,84 @@ async function test(name, check) {
 
 async function main() {
   for (const widget of ['sprints', 'salaries']) {
+    await test(`${widget}: click in the displayed time, type 15:07, then click away and undo or redo`,
+      () => withFixture(widget, async h => {
+        const cell = () => h.cell('datetime', 12);
+        assert.equal(cell().textContent, '2026-10-10 15:00 (Sat)');
+        cell().click();
+        assert(cell().classList.contains('cell-selected'));
+        assert(h.doc.getElementById('cell-editor').hidden);
+        clickDisplayedTextAt(h, cell(), '15:00', 3);
+        const input = cell().querySelector('#cell-editor-time');
+        assert(input && !input.hidden, 'the editable draft must be in the clicked cell');
+        assert.equal(h.doc.activeElement, input);
+        assert.equal(input.selectionStart, 3);
+        assert.equal(input.selectionEnd, 3);
+        replaceDraftRange(h, input, input.selectionStart, 5, '07');
+        assert.equal(h.doc.querySelector('.date-picker-time-option.selected')?.dataset.time, '15:07');
+        const original = h.attendance.datetime[1];
+        assert.equal(h.writeControl.attempts, 0, 'typing should only change the draft');
+        h.cell('notes', 11).click();
+        const undo = h.doc.getElementById('btn-undo');
+        const redo = h.doc.getElementById('btn-redo');
+        await waitFor(() => h.updates.length === 1 && h.doc.getElementById('cell-editor').hidden && !undo.disabled);
+        const changed = sec('2026-10-10T05:07:00Z');
+        assert.equal(h.updates[0].id, 12);
+        assert.equal(h.attendance.datetime[1], changed);
+        assert.equal(cell().textContent, '2026-10-10 15:07 (Sat)');
+        assert(h.cell('notes', 11).classList.contains('cell-selected'));
+        undo.click();
+        await waitFor(() => h.updates.length === 2 && !redo.disabled);
+        assert.equal(h.attendance.datetime[1], original, 'Undo must restore the original raw seconds');
+        assert(undo.disabled, 'one date edit must create exactly one Undo step');
+        redo.click();
+        await waitFor(() => h.updates.length === 3 && !undo.disabled);
+        assert.equal(h.attendance.datetime[1], changed);
+      }));
+
+    await test(`${widget}: invalid time stays editable through a refresh until corrected and saved with Enter`,
+      () => withFixture(widget, async h => {
+        const cell = () => h.cell('datetime', 12);
+        const original = h.attendance.datetime[1];
+        cell().click();
+        pressKey(h, cell(), 'F2');
+        const input = cell().querySelector('#cell-editor-time');
+        assert(input && !input.hidden);
+        replaceDraftRange(h, input, 0, 5, '25:70');
+        h.cell('notes', 11).click();
+        assert.equal(h.writeControl.attempts, 0);
+        assert.equal(h.attendance.datetime[1], original);
+        assert.equal(h.doc.getElementById('cell-editor').hidden, false);
+        assert.equal(input.value, '25:70');
+        assert.equal(h.doc.activeElement, input, 'click-away must leave the invalid time ready to correct');
+        input.setSelectionRange(2, 5, 'backward');
+        const oldCell = cell();
+        h.sendRecords();
+        await waitFor(() => h.loaded() && cell() && cell() !== oldCell, 'record refresh did not replace the cell');
+        h.onOptions(h.options, { accessLevel: 'full' });
+        await tick();
+        const restored = cell().querySelector('#cell-editor-time');
+        assert.equal(restored.value, '25:70');
+        assert.equal(h.doc.activeElement, restored, 'the caret lost focus during refresh');
+        assert.equal(restored.selectionStart, 2);
+        assert.equal(restored.selectionEnd, 5);
+        assert.equal(restored.selectionDirection, 'backward');
+        assert.equal(h.writeControl.attempts, 0, 'a refresh committed the invalid draft');
+        replaceDraftRange(h, restored, 0, 5, '15:07');
+        const date = cell().querySelector('#cell-editor-date');
+        replaceDraftRange(h, date, 0, 10, '2026-02-30');
+        pressKey(h, date, 'Enter');
+        assert.equal(date.value, '2026-02-30');
+        assert.equal(h.writeControl.attempts, 0, 'an impossible calendar date rolled into March');
+        replaceDraftRange(h, date, 0, 10, '2026-10-11');
+        assert.equal(h.doc.querySelector('.date-picker-day.selected')?.dataset.date, '2026-10-11');
+        assert.equal(cell().querySelector('#cell-editor-weekday').textContent, '(Sun)');
+        pressKey(h, date, 'Enter');
+        await waitFor(() => h.updates.length === 1 && h.doc.getElementById('cell-editor').hidden);
+        assert.equal(h.attendance.datetime[1], sec('2026-10-11T05:07:00Z'));
+        assert.equal(cell().textContent, '2026-10-11 15:07 (Sun)');
+      }));
+
     await test(`${widget}: picker survives record and option refreshes, then saves its VLAT draft`,
       () => withFixture(widget, async h => {
         openPicker(h);
@@ -158,12 +263,13 @@ async function main() {
           'record refresh did not rebuild the date cell');
         h.onOptions(h.options, { accessLevel: 'full' });
         await tick();
-        const anchor = h.cell().querySelector('.cell-edit-btn');
         const dialog = h.doc.getElementById('cell-editor-dialog');
         let anchorTop = 120;
-        anchor.getBoundingClientRect = () => ({
+        const cellRect = () => ({
           top: anchorTop, bottom: anchorTop + 30, left: 32, right: 152,
         });
+        h.cell().getBoundingClientRect = cellRect;
+        h.cell().querySelector('.cell-edit-btn').getBoundingClientRect = cellRect;
         h.win.dispatchEvent(new h.win.Event('resize'));
         const initialTop = parseFloat(dialog.style.top);
         anchorTop -= 40;
@@ -172,8 +278,8 @@ async function main() {
           'the picker did not follow its date cell as the widget scrolled');
         const picker = h.doc.getElementById('cell-editor');
         assert.equal(picker.hidden, false, 'refresh and repositioning discarded the open picker');
-        assert.equal(h.doc.getElementById('cell-editor-datetime').value, '2026-08-31T09:30',
-          'refresh discarded the chosen date or time');
+        assert.equal(h.cell().querySelector('#cell-editor-date').value, '2026-08-31');
+        assert.equal(h.cell().querySelector('#cell-editor-time').value, '09:30');
         assert.equal(h.cell().querySelector('.cell-edit-btn').getAttribute('aria-expanded'), 'true',
           'picker did not reanchor to the refreshed date cell');
         assert.equal(h.updates.length, 0, 'a refresh saved an unfinished date draft');
@@ -271,7 +377,8 @@ async function main() {
           && !h.doc.getElementById('btn-editor-save').disabled
           && !h.doc.getElementById('cell-editor-error').hidden, 'failed date write was not reported');
         assert.equal(h.doc.getElementById('cell-editor').hidden, false, 'failure closed the date draft');
-        assert.equal(h.doc.getElementById('cell-editor-datetime').value, '2026-08-31T09:30');
+        assert.equal(h.cell().querySelector('#cell-editor-date').value, '2026-08-31');
+        assert.equal(h.cell().querySelector('#cell-editor-time').value, '09:30');
         assert(h.doc.getElementById('cell-editor-error').textContent.includes(
           'Date update rejected by document rule'), 'failure hid the real Grist error');
         assert.equal(h.attendance.datetime[0], originalValue, 'failed write changed the class date');
@@ -333,16 +440,25 @@ async function main() {
         assert.equal(h.updates.length, 0);
       }));
 
-    await test(`${widget}: Cancel and Escape discard chosen dates without writes`,
+    await test(`${widget}: Cancel and Escape discard both picked and typed values without writes`,
       () => withFixture(widget, async h => {
         const originalValue = h.attendance.datetime[0];
         openPicker(h);
+        replaceDraftRange(h, h.cell().querySelector('#cell-editor-time'), 0, 5, '15:07');
         h.doc.getElementById('btn-editor-cancel').click();
         assert.equal(h.doc.getElementById('cell-editor').hidden, true, 'Cancel did not dismiss the picker');
+        const secondCell = h.cell('datetime', 12);
+        secondCell.click();
+        clickDisplayedTextAt(h, secondCell, '2026-10-10', 8);
+        const date = secondCell.querySelector('#cell-editor-date');
+        assert.equal(h.doc.activeElement, date);
+        assert.equal(date.selectionStart, 8);
+        assert.equal(date.selectionEnd, 8);
+        replaceDraftRange(h, date, date.selectionStart, 10, '11');
+        pressKey(h, date, 'Escape');
+        assert.equal(secondCell.textContent, '2026-10-10 15:00 (Sat)');
         openPicker(h);
-        h.doc.querySelector('.date-picker-day.selected').dispatchEvent(new h.win.KeyboardEvent('keydown', {
-          key: 'Escape', bubbles: true, cancelable: true,
-        }));
+        pressKey(h, h.doc.querySelector('.date-picker-day.selected'), 'Escape');
         assert.equal(h.doc.getElementById('cell-editor').hidden, true, 'Escape did not dismiss the picker');
         await tick();
         assert.equal(h.attendance.datetime[0], originalValue);

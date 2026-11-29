@@ -105,7 +105,7 @@
     T.emptyNoDataTitle = 'No classes for this selection';
     T.emptyNoDataSub = 'Select a teacher in the linked Grist section.';
   }
-  const WIDGET_VERSION = '7.83';
+  const WIDGET_VERSION = '7.84';
   const sharedNumberFormatter = new Intl.NumberFormat(LOCALE, {
     useGrouping: false, maximumSignificantDigits: 15,
   });
@@ -207,6 +207,9 @@
   const cellEditorError = document.getElementById('cell-editor-error');
   const cellEditorDateTimePanel = document.getElementById('cell-editor-datetime-panel');
   const cellEditorDateTime = document.getElementById('cell-editor-datetime');
+  const cellEditorDate = document.getElementById('cell-editor-date');
+  const cellEditorTime = document.getElementById('cell-editor-time');
+  const cellEditorWeekday = document.getElementById('cell-editor-weekday');
   const datePicker          = document.getElementById('date-picker');
   const datePickerMonth    = document.getElementById('date-picker-month');
   const datePickerGrid     = document.getElementById('date-picker-grid');

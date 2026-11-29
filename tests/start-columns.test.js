@@ -241,20 +241,28 @@ async function main() {
       }
     });
 
-    await test(`${widget}: start and end pickers write original class IDs with UTC values`, () =>
+    await test(`${widget}: a picked day and typed exact time save together on start and end`, () =>
       withFixture(widget, {}, async h => {
         await h.loaded();
         for (const [col, time, expected] of [
-          ['start', '09:30', sec('2026-08-30T23:30:00Z')],
-          ['end', '10:30', sec('2026-08-31T00:30:00Z')],
+          ['start', '09:07', sec('2026-08-30T23:07:00Z')],
+          ['end', '10:07', sec('2026-08-31T00:07:00Z')],
         ]) {
           const cell = h.cell(col);
           cell.click();
           if (h.doc.getElementById('cell-editor').hidden) cell.click();
           assert.equal(h.doc.getElementById('cell-editor').hidden, false);
-          h.doc.querySelector('.date-picker-day[data-date="2026-08-31"]').click();
-          h.doc.querySelector(`.date-picker-time-option[data-time="${time}"]`).click();
           const before = h.calls.writes.length;
+          h.doc.querySelector('.date-picker-day[data-date="2026-08-31"]').click();
+          h.doc.querySelector('.date-picker-time-option[data-time="09:30"]').click();
+          const input = cell.querySelector('#cell-editor-time');
+          assert.equal(cell.querySelector('#cell-editor-date').value, '2026-08-31');
+          assert.equal(input.value, '09:30');
+          input.focus();
+          input.click();
+          input.value = time;
+          input.dispatchEvent(new h.win.Event('input', { bubbles: true }));
+          assert.equal(h.calls.writes.length, before, 'moving from the picker to the cell saved prematurely');
           h.doc.getElementById('btn-editor-save').click();
           await waitFor(() => h.calls.writes.length === before + 1
             && h.doc.getElementById('cell-editor').hidden, `${col} picker save`);
@@ -265,6 +273,27 @@ async function main() {
         assert.equal(h.attendance.end[0] - h.attendance.start[0], 3600);
       }));
   }
+  await test('sprints: editing the grouping DateTime reveals the selected lesson at its new day', () =>
+    withFixture('sprints', { options: { groupBy: 'start::day' } }, async h => {
+      await h.loaded();
+      const destination = h.cell('start', 12).closest('.group');
+      destination.querySelector('.group-header').click();
+      assert(destination.classList.contains('collapsed'));
+      const cell = h.cell('start', 11);
+      cell.click();
+      cell.click();
+      const date = cell.querySelector('#cell-editor-date');
+      assert(date, 'a writable DateTime can be edited while grouped by day');
+      date.value = '2026-09-03';
+      date.dispatchEvent(new h.win.Event('input', { bubbles: true }));
+      h.doc.getElementById('btn-editor-save').click();
+      await waitFor(() => h.calls.writes.length === 1 && h.doc.getElementById('cell-editor').hidden,
+        'save to another date group');
+      const moved = h.cell('start', 11);
+      assert.equal(moved.closest('.group'), h.cell('start', 12).closest('.group'));
+      assert(!moved.closest('.group').classList.contains('collapsed'));
+      assert(moved.classList.contains('cell-selected'));
+    }));
   console.log(`\n${passed} passed, ${failed} failed.`);
   if (failed) process.exitCode = 1;
 }

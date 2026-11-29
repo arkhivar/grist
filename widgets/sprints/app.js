@@ -241,9 +241,7 @@
   }
 
   function editableDateTimeCandidates() {
-    const groupCol = parseGroupBy(groupBy).col;
     return allColumns.filter(col =>
-      (col !== groupCol || (typeof WIDGET_CONFIG !== 'undefined' && WIDGET_CONFIG.monthlyOnly)) &&
       writableColumnIds.includes(col) &&
       isDateTimeColumnType(writableColumnTypes[col]));
   }
@@ -254,12 +252,12 @@
     if (!writableColumnIds.includes(col) || isPaymentOnlyColumn(col)) return null;
     const type = writableColumnTypes[col];
     if (isNumericColumnType(type)) return 'number';
+    if (isDateTimeColumnType(type)) return 'datetime';
     // Group values already support drag, paste, and fill. Use the same text
     // editor so a saved value can move a row into an existing or new group.
     if (isEditableGroupingColumn(col)) return 'text';
     if (col === parseGroupBy(groupBy).col
         && !(typeof WIDGET_CONFIG !== 'undefined' && WIDGET_CONFIG.monthlyOnly)) return null;
-    if (isDateTimeColumnType(type)) return 'datetime';
     if (typeof openReferenceEditor === 'function'
         && ['Ref', 'RefList'].includes(columnBaseType(type))) return 'reference';
     if (typeof WIDGET_CONFIG !== 'undefined' && WIDGET_CONFIG.editAllWritableText
@@ -1344,6 +1342,20 @@
   });
 
   // ── 13. Grouping ────────────────────────────────────────
+  function recordGroupKey(record, col, granularity, value) {
+    if (granularity === 'month' && typeof salaryClassCalendarMonth === 'function') {
+      const assignedMonth = salaryClassCalendarMonth(record);
+      if (assignedMonth) return String(assignedMonth.sortKey);
+    }
+    if (value == null || value === '') return '\x00__empty__';
+    if (!granularity) return String(value);
+    const sec = toEpochSec(value);
+    if (sec == null) return '\x00__empty__';
+    const calendarSec = isDateTimeColumnType(columnTypes[col])
+      ? dateTimeWallDate(sec).getTime() / 1000 : sec;
+    return String(bucketStartMs(calendarSec, granularity));
+  }
+
   function getGroups() {
     if (!groupBy) return [];
     if (typeof salaryPayrollActive === 'function' && salaryPayrollActive()) {
@@ -1364,37 +1376,16 @@
     const map = new Map();
     allRecords.forEach(rec => {
       const raw = rec[col];
-      const assignedMonth = dateMode && granularity === 'month' && typeof salaryClassCalendarMonth === 'function'
-        ? salaryClassCalendarMonth(rec) : null;
-      let key, label, sortKey, writeValue;
-      if (assignedMonth) {
-        sortKey = assignedMonth.sortKey;
-        key = String(sortKey);
-        writeValue = raw ?? null;
-      } else if (raw == null || raw === '') {
-        key = '\x00__empty__'; label = raw; sortKey = null; writeValue = null;
-      } else if (dateMode) {
-        // raw = epoch (number) or ISO string → epoch seconds
-        const sec = toEpochSec(raw);
-        if (sec == null) {
-          key = '\x00__empty__'; label = raw; sortKey = null; writeValue = null;
-        } else {
-          const calendarSec = isDateTimeColumnType(columnTypes[col])
-            ? dateTimeWallDate(sec).getTime() / 1000 : sec;
-          const ms = bucketStartMs(calendarSec, granularity);
-          key     = String(ms);               // the key carries the bucket epoch
-          label   = null; // Format once when this bucket is first created.
-          sortKey = ms;
-          writeValue = raw;
-        }
-      } else {
-        key = String(raw); label = raw; sortKey = null; writeValue = raw;
-        if (isDateTimeColumnType(columnTypes[col]) && parseDateValueSec(raw) != null)
-          label = formatDateTimeSec(parseDateValueSec(raw));
-      }
+      const key = recordGroupKey(rec, col, dateMode ? granularity : null, raw);
       let group = map.get(key);
       if (!group) {
-        if (dateMode && sortKey != null) label = bucketLabel(sortKey, granularity);
+        const empty = key === '\x00__empty__';
+        const sortKey = dateMode && !empty ? Number(key) : null;
+        const writeValue = empty ? null : raw ?? null;
+        let label = raw;
+        if (sortKey != null) label = bucketLabel(sortKey, granularity);
+        else if (!empty && isDateTimeColumnType(columnTypes[col]) && parseDateValueSec(raw) != null)
+          label = formatDateTimeSec(parseDateValueSec(raw));
         group = { key, label, sortKey, writeValue, records: [] };
         map.set(key, group);
       }
@@ -1492,11 +1483,11 @@
       renderColumnControlList();
       positionColumnControl();
     }
-    const inlineInput = inlineEditorInput();
-    const restoreInlineFocus = inlineInput && document.activeElement === inlineInput;
-    const inlineSelection = inlineInput && [inlineInput.selectionStart, inlineInput.selectionEnd,
-      inlineInput.selectionDirection];
-    const inlineScroll = inlineInput && [inlineInput.scrollLeft, inlineInput.scrollTop];
+    const inlineElement = editingCell?.kind === 'datetime' ? cellEditorDateTime : inlineEditorInput();
+    const focusedInput = inlineElement?.contains(document.activeElement) ? document.activeElement : null;
+    const inlineSelection = focusedInput && [focusedInput.selectionStart, focusedInput.selectionEnd,
+      focusedInput.selectionDirection];
+    const inlineScroll = focusedInput && [focusedInput.scrollLeft, focusedInput.scrollTop];
     if (typeof closeRowContextMenu === 'function') closeRowContextMenu(false);
     const restoreCellFocus = content.contains(document.activeElement)
       && document.activeElement.closest('td.data-cell');
@@ -1516,7 +1507,8 @@
     if (typeof salaryPayrollActive === 'function' && salaryPayrollActive()
         && salaryPeriodRegistryStatus !== 'ready'
         && (allRecords.length || salarySelectedTeacherIds.size)) {
-      if (inlineInput) cellEditorDialog.insertBefore(inlineInput, cellEditorDateTimePanel);
+      if (editingCell?.kind === 'datetime') closeFieldEditor();
+      else if (inlineElement) cellEditorDialog.insertBefore(inlineElement, cellEditorDateTimePanel);
       emptyState.style.display = '';
       emptyState.querySelector('.empty-title').textContent = salaryPeriodRegistryStatus === 'error'
         ? 'Salary periods unavailable' : 'Loading salary periods…';
@@ -1530,10 +1522,7 @@
       return;
     }
     if (!groupBy || (allRecords.length === 0 && !hasSalaryPayments)) {
-      if (inlineInput) {
-        cellEditorDialog.insertBefore(inlineInput, cellEditorDateTimePanel);
-        closeFieldEditor();
-      }
+      if (inlineElement) closeFieldEditor();
       emptyState.style.display = '';
       // No known column (never saw data): dedicated message.
       const noData = !groupBy && allColumns.length === 0;
@@ -1590,15 +1579,15 @@
     });
     startPendingRowAnimations();
     refreshCellRange();
-    if (inlineInput && editingCell) {
+    if (inlineElement && editingCell) {
       const cell = findDataCell(editingCell.recordId, editingCell.col);
       if (cell && editKindForColumn(editingCell.col) === editingCell.kind) {
-        attachInlineEditor(cell);
-        if (restoreInlineFocus) {
-          inlineInput.focus({ preventScroll: true });
-          inlineInput.setSelectionRange(...inlineSelection);
+        attachInlineEditor(cell, inlineElement);
+        if (focusedInput) {
+          focusedInput.focus({ preventScroll: true });
+          focusedInput.setSelectionRange(...inlineSelection);
+          [focusedInput.scrollLeft, focusedInput.scrollTop] = inlineScroll;
         } else if (restoreCellFocus) focusSelectedCell();
-        [inlineInput.scrollLeft, inlineInput.scrollTop] = inlineScroll;
       } else if (!btnEditorSave.disabled) closeFieldEditor();
     } else if (restoreCellFocus) focusSelectedCell();
     if (focusedPayment) {
@@ -1989,19 +1978,23 @@
     }
     if (typeof salaryPayrollActive === 'function' && salaryPayrollActive())
       return salaryRevealChangedPayrollRows(changes, defaultCol);
-    const col = parseGroupBy(groupBy).col;
-    if (!isEditableGroupingColumn(col)) return false;
-    const key = value => value == null || value === '' ? '\x00__empty__' : String(value);
-    const movedIds = changes.filter(change => (change.col || defaultCol) === col
-      && key(change.before) !== key(change.after)).map(change => String(change.id));
-    if (!movedIds.length) return false;
+    const { col, granularity } = parseGroupBy(groupBy);
+    if (!isEditableGroupingColumn(col) && !isDateTimeColumnType(writableColumnTypes[col])) return false;
+    const byId = new Map(changes.filter(change => (change.col || defaultCol) === col)
+      .map(change => [Number(change.id), change]));
+    if (!byId.size) return false;
+    const moved = allRecords.filter(record => {
+      const change = byId.get(Number(record.id));
+      return change && recordGroupKey(record, col, granularity, change.before)
+        !== recordGroupKey(record, col, granularity, change.after);
+    });
+    if (!moved.length) return false;
     // After regrouping, the old rectangle can cover unrelated records.
     cellRangeEnd = null;
-    queueMoveAnimations(movedIds);
-    const selected = selectedCell && movedIds.includes(selectedCell.recordId)
-      && allRecords.find(record => String(record.id) === selectedCell.recordId);
+    queueMoveAnimations(moved.map(record => String(record.id)));
+    const selected = moved.find(record => String(record.id) === selectedCell?.recordId);
     if (!selected) return false;
-    collapsed.delete(key(selected[col]));
+    collapsed.delete(recordGroupKey(selected, col, granularity, selected[col]));
     return true;
   }
 
@@ -2734,18 +2727,33 @@
   function setEditorBusy(busy) {
     cellEditorText.disabled = busy;
     cellEditorNumber.disabled = busy;
+    cellEditorDate.disabled = busy;
+    cellEditorTime.disabled = busy;
     cellEditorDateTimePanel.querySelectorAll('button, input').forEach(control => {
       control.disabled = busy;
     });
     btnEditorCancel.disabled = busy;
     btnEditorSave.disabled = busy;
-    if (!busy) datePickerClear.disabled = !datePickerSelectedDate;
+    datePickerToday.disabled = busy;
+    datePickerClear.disabled = busy || (!cellEditorDate.value && !cellEditorTime.value);
     btnEditorSave.textContent = busy ? 'Saving…' : T.editSave;
   }
 
-  function dateTimeInputSec(value) {
-    if (!value) return null;
-    const seconds = parseDateTimeWallSec(value);
+  const datePickerTimePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+  function dateTimeInputSec() {
+    const day = cellEditorDate.value;
+    const time = cellEditorTime.value;
+    if (!day && !time) return null;
+    if (!dateFromKey(day)) {
+      cellEditorDate.setAttribute('aria-invalid', 'true');
+      throw new Error('Enter a valid date in YYYY-MM-DD format.');
+    }
+    if (!datePickerTimePattern.test(time)) {
+      cellEditorTime.setAttribute('aria-invalid', 'true');
+      throw new Error('Enter a time from 00:00 to 23:59.');
+    }
+    const seconds = parseDateTimeWallSec(`${day}T${time}`);
     if (seconds == null)
       throw new Error('Choose a valid date and time');
     return seconds;
@@ -2753,8 +2761,6 @@
 
   let datePickerViewYear = 1970;
   let datePickerViewMonth = 0;
-  let datePickerSelectedDate = '';
-  let datePickerSelectedTime = '00:00';
   const datePickerMonthFormatter = new Intl.DateTimeFormat(LOCALE, {
     month: 'long', year: 'numeric', timeZone: 'UTC',
   });
@@ -2767,53 +2773,50 @@
   }
 
   function dateFromKey(key) {
-    const parts = String(key || '').split('-').map(Number);
-    if (parts.length !== 3 || parts.some(part => !Number.isInteger(part))) return null;
-    const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
-    return Number.isNaN(date.getTime()) ? null : date;
-  }
-
-  function syncDateTimePickerValue() {
-    cellEditorDateTime.value = datePickerSelectedDate
-      ? `${datePickerSelectedDate}T${datePickerSelectedTime}`
-      : '';
-    datePickerClear.disabled = !datePickerSelectedDate || btnEditorSave.disabled;
+    if (!/^\d{4}-\d\d-\d\d$/.test(key)) return null;
+    const date = new Date(`${key}T00:00:00Z`);
+    // The native parser rolls dates such as February 30 into the next month.
+    return Number.isFinite(date.getTime()) && utcDateKey(date) === key ? date : null;
   }
 
   function renderDatePickerTimes() {
+    const selectedTime = cellEditorTime.value;
+    const validTime = datePickerTimePattern.test(selectedTime);
+    const tabStop = validTime ? selectedTime : '00:00';
     const values = [];
     for (let hour = 0; hour < 24; hour++) {
       for (const minute of [0, 30])
         values.push(`${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
     }
-    if (!values.includes(datePickerSelectedTime)) {
-      values.push(datePickerSelectedTime);
+    if (validTime && !values.includes(selectedTime)) {
+      values.push(selectedTime);
       values.sort();
     }
     datePickerTimeList.innerHTML = values.map(value => {
-      const selected = value === datePickerSelectedTime;
+      const selected = value === selectedTime;
       return `<button type="button" class="date-picker-time-option${selected ? ' selected' : ''}"`
         + ` data-time="${value}" role="option" aria-selected="${selected ? 'true' : 'false'}"`
-        + ` tabindex="${selected ? '0' : '-1'}">${value}</button>`;
+        + ` tabindex="${value === tabStop ? '0' : '-1'}">${value}</button>`;
     }).join('');
     const selected = datePickerTimeList.querySelector('.date-picker-time-option.selected');
     if (selected) {
-      const selectedIndex = values.indexOf(datePickerSelectedTime);
+      const selectedIndex = values.indexOf(selectedTime);
       const optionHeight = selected.offsetHeight || 36;
       datePickerTimeList.scrollTop = Math.max(0, (selectedIndex - 3) * optionHeight);
     }
   }
 
-  function renderDateTimePicker() {
+  function renderDatePickerCalendar() {
+    const selectedDate = cellEditorDate.value;
     const monthStart = new Date(Date.UTC(datePickerViewYear, datePickerViewMonth, 1));
     datePickerMonth.textContent = datePickerMonthFormatter.format(monthStart);
     const mondayOffset = (monthStart.getUTCDay() + 6) % 7;
     const gridStart = new Date(Date.UTC(
       datePickerViewYear, datePickerViewMonth, 1 - mondayOffset));
     const todayKey = utcDateKey(dateTimeWallDate());
-    const selectedVisible = datePickerSelectedDate &&
-      datePickerSelectedDate >= utcDateKey(gridStart) &&
-      datePickerSelectedDate <= utcDateKey(new Date(gridStart.getTime() + 41 * 86400000));
+    const selectedVisible = dateFromKey(selectedDate) &&
+      selectedDate >= utcDateKey(gridStart) &&
+      selectedDate <= utcDateKey(new Date(gridStart.getTime() + 41 * 86400000));
     let firstCurrentMonthKey = '';
     const buttons = [];
     for (let index = 0; index < 42; index++) {
@@ -2821,7 +2824,7 @@
       const key = utcDateKey(date);
       const outside = date.getUTCMonth() !== datePickerViewMonth;
       if (!outside && !firstCurrentMonthKey) firstCurrentMonthKey = key;
-      const selected = key === datePickerSelectedDate;
+      const selected = key === selectedDate;
       const today = key === todayKey;
       const tabStop = selectedVisible ? selected : key === firstCurrentMonthKey;
       const classes = ['date-picker-day'];
@@ -2834,8 +2837,6 @@
         + `${date.getUTCDate()}</button>`);
     }
     datePickerGrid.innerHTML = buttons.join('');
-    renderDatePickerTimes();
-    syncDateTimePickerValue();
   }
 
   function focusDateTimePicker() {
@@ -2844,39 +2845,49 @@
     if (target) target.focus();
   }
 
-  function selectDatePickerDate(key, focusAfter = true) {
-    const date = dateFromKey(key);
-    if (!date) return;
-    datePickerSelectedDate = utcDateKey(date);
-    datePickerViewYear = date.getUTCFullYear();
-    datePickerViewMonth = date.getUTCMonth();
-    renderDateTimePicker();
-    if (focusAfter) focusDateTimePicker();
+  function syncDateTimeDraft(changedInput) {
+    if (changedInput !== cellEditorTime) {
+      const day = dateFromKey(cellEditorDate.value);
+      cellEditorWeekday.textContent = day ? `(${DATE_TIME_WEEKDAYS[day.getUTCDay()]})` : '';
+      if (day) {
+        datePickerViewYear = day.getUTCFullYear();
+        datePickerViewMonth = day.getUTCMonth();
+      }
+      renderDatePickerCalendar();
+    }
+    if (changedInput !== cellEditorDate) renderDatePickerTimes();
+    cellEditorDate.removeAttribute('aria-invalid');
+    cellEditorTime.removeAttribute('aria-invalid');
+    cellEditorError.hidden = true;
+    cellEditorError.textContent = '';
+    datePickerClear.disabled = !cellEditorDate.value && !cellEditorTime.value;
+  }
+
+  function selectDatePickerDate(key, editTime = false) {
+    cellEditorDate.value = key;
+    if (!cellEditorTime.value) cellEditorTime.value = '00:00';
+    syncDateTimeDraft();
+    if (editTime) {
+      cellEditorTime.focus({ preventScroll: true });
+      cellEditorTime.select();
+    } else focusDateTimePicker();
   }
 
   function setDateTimePickerValue(sec) {
-    const value = sec == null ? NaN : Number(sec);
-    const date = Number.isFinite(value) ? dateTimeWallDate(value) : null;
-    if (date && !Number.isNaN(date.getTime())) {
-      datePickerSelectedDate = utcDateKey(date);
-      datePickerViewYear = date.getUTCFullYear();
-      datePickerViewMonth = date.getUTCMonth();
-      datePickerSelectedTime = date.toISOString().slice(11, 16);
-    } else {
-      const now = dateTimeWallDate();
-      datePickerSelectedDate = '';
-      datePickerViewYear = now.getUTCFullYear();
-      datePickerViewMonth = now.getUTCMonth();
-      datePickerSelectedTime = '00:00';
-    }
-    renderDateTimePicker();
+    const date = Number.isFinite(sec) ? dateTimeWallDate(sec) : null;
+    const view = date || dateTimeWallDate();
+    datePickerViewYear = view.getUTCFullYear();
+    datePickerViewMonth = view.getUTCMonth();
+    cellEditorDate.value = date ? utcDateKey(date) : '';
+    cellEditorTime.value = date ? date.toISOString().slice(11, 16) : '';
+    syncDateTimeDraft();
   }
 
   function shiftDatePickerMonth(delta) {
     const next = new Date(Date.UTC(datePickerViewYear, datePickerViewMonth + delta, 1));
     datePickerViewYear = next.getUTCFullYear();
     datePickerViewMonth = next.getUTCMonth();
-    renderDateTimePicker();
+    renderDatePickerCalendar();
     const target = datePickerGrid.querySelector('.date-picker-day:not(.outside)');
     if (target) target.focus();
   }
@@ -2888,20 +2899,11 @@
     selectDatePickerDate(utcDateKey(date));
   }
 
-  function selectDatePickerTime(value, focusAfter = true) {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value || '')) return;
-    datePickerSelectedTime = value;
-    if (!datePickerSelectedDate) {
-      const now = dateTimeWallDate();
-      datePickerSelectedDate = utcDateKey(now);
-      datePickerViewYear = now.getUTCFullYear();
-      datePickerViewMonth = now.getUTCMonth();
-    }
-    renderDateTimePicker();
-    if (focusAfter) {
-      const selected = datePickerTimeList.querySelector('.date-picker-time-option.selected');
-      if (selected) selected.focus();
-    }
+  function selectDatePickerTime(value) {
+    cellEditorTime.value = value;
+    if (!cellEditorDate.value) cellEditorDate.value = utcDateKey(dateTimeWallDate());
+    syncDateTimeDraft();
+    datePickerTimeList.querySelector('.date-picker-time-option.selected')?.focus();
   }
 
   function scrollDatePickerTimes(direction) {
@@ -2910,7 +2912,7 @@
   }
 
   function positionFieldEditorPopover() {
-    if (!editingCell || inlineEditorInput()) return;
+    if (editingCell?.kind !== 'datetime') return;
     const anchor = editingCell.anchorEl;
     if (!anchor || !anchor.isConnected) {
       closeFieldEditor();
@@ -2924,21 +2926,23 @@
       closeFieldEditor();
       return;
     }
+    cellEditorDialog.style.maxHeight = '';
     const dialogRect = cellEditorDialog.getBoundingClientRect();
-    const fallbackWidth = editingCell.kind === 'datetime' ? 456 : 480;
-    const fallbackHeight = editingCell.kind === 'datetime' ? 330 : 220;
-    const dialogWidth = dialogRect.width || Math.min(fallbackWidth, window.innerWidth - margin * 2);
-    const dialogHeight = dialogRect.height || Math.min(fallbackHeight, window.innerHeight - margin * 2);
+    const dialogWidth = dialogRect.width || Math.min(456, window.innerWidth - margin * 2);
+    const dialogHeight = dialogRect.height || 330;
     let left = anchorRect.left;
     if (left + dialogWidth > window.innerWidth - margin)
       left = anchorRect.right - dialogWidth;
     left = Math.max(margin, Math.min(left, window.innerWidth - dialogWidth - margin));
-    let top = anchorRect.bottom + gap;
-    if (top + dialogHeight > window.innerHeight - margin)
-      top = anchorRect.top - dialogHeight - gap;
-    top = Math.max(margin, Math.min(top, window.innerHeight - dialogHeight - margin));
+    // Keep the cell clickable in short Grist panes. The calendar panel can
+    // scroll within the space on either side while its footer stays visible.
+    const below = window.innerHeight - margin - anchorRect.bottom - gap;
+    const above = anchorRect.top - gap - margin;
+    const openBelow = below >= dialogHeight || below >= above;
+    cellEditorDialog.style.maxHeight = `${Math.max(0, openBelow ? below : above)}px`;
     cellEditorDialog.style.left = `${Math.round(left)}px`;
-    cellEditorDialog.style.top = `${Math.round(top)}px`;
+    cellEditorDialog.style.top = openBelow ? `${Math.round(anchorRect.bottom + gap)}px` : 'auto';
+    cellEditorDialog.style.bottom = openBelow ? 'auto' : `${Math.round(window.innerHeight - anchorRect.top + gap)}px`;
   }
 
   function reanchorDateTimeEditor() {
@@ -2962,9 +2966,9 @@
       : editingCell?.kind === 'number' ? cellEditorNumber : null;
   }
 
-  function attachInlineEditor(cell) {
+  function attachInlineEditor(cell, element) {
     cell.classList.add('cell-inline-editing');
-    cell.appendChild(inlineEditorInput());
+    cell.appendChild(element);
     editingCell.anchorEl = cell.querySelector('.cell-edit-btn');
   }
 
@@ -3001,8 +3005,7 @@
   }
 
   function openFieldEditor(idStr, col, anchorEl = null, initialText = null, clientX = null, clientY = null) {
-    if (cellHistoryBusy || btnEditorSave.disabled) return;
-    if (inlineEditorInput()) return;
+    if (cellHistoryBusy || btnEditorSave.disabled || editingCell) return;
     const kind = editKindForColumn(col);
     if (!kind) return;
     if (kind === 'reference') {
@@ -3016,14 +3019,13 @@
     if (!rec) return;
     const isDateTime = kind === 'datetime';
     const isNumber = kind === 'number';
-    if (editingCell) closeFieldEditor();
     const value = isDateTime
       ? parseDateValueSec(rec[col])
       : (rec[col] == null ? '' : String(rec[col]));
     const originalValue = isNumber ? normalizeCellValueForWrite(rec[col], cellColumnType(col)) : isDateTime && value != null
       ? Math.floor(value / 60) * 60
       : value;
-    const historyValue = cellHistoryValue(rec[col], cellColumnType(col));
+    const historyValue = isDateTime ? value : cellHistoryValue(rec[col], cellColumnType(col));
     const textCaret = kind === 'text' && initialText == null
       ? textCaretAtPoint(anchorEl, value, clientX, clientY) : null;
     editingCell = { recordId, col, kind, originalValue, historyValue, anchorEl };
@@ -3039,7 +3041,7 @@
     if (input) {
       input.value = initialText == null ? value : initialText;
       input.hidden = false;
-      attachInlineEditor(findDataCell(recordId, col));
+      attachInlineEditor(findDataCell(recordId, col), input);
       setEditorBusy(false);
       input.focus({ preventScroll: true });
       const caret = textCaret ?? input.value.length;
@@ -3047,28 +3049,34 @@
       if (isNumber && clientX != null) positionNumberCaret(clientX);
       return;
     }
-    cellEditorDialog.classList.toggle('date-mode', isDateTime);
+    const offset = clientX == null ? 0 : textCaretAtPoint(anchorEl, anchorEl.textContent, clientX, clientY);
+    cellEditorDialog.classList.add('date-mode');
     cellEditor.classList.add('popover-mode');
-    datePickerFooterActions.hidden = !isDateTime;
+    datePickerFooterActions.hidden = false;
     cellEditorDialog.removeAttribute('aria-modal');
     cellEditorDialog.removeAttribute('aria-labelledby');
     cellEditorDialog.setAttribute('aria-label', editorLabel);
+    cellEditorDateTime.setAttribute('aria-label', editorLabel);
     if (anchorEl) anchorEl.setAttribute('aria-expanded', 'true');
-    cellEditorText.hidden = true;
-    cellEditorNumber.hidden = true;
-    cellEditorDateTimePanel.hidden = !isDateTime;
+    cellEditorDateTimePanel.hidden = false;
     setDateTimePickerValue(value);
+    attachInlineEditor(findDataCell(recordId, col), cellEditorDateTime);
+    cellEditorDateTime.hidden = false;
     cellEditorCount.textContent = 'VLAT';
     setEditorBusy(false);
     cellEditor.hidden = false;
     positionFieldEditorPopover();
-    focusDateTimePicker();
+    const timeClicked = value != null && offset > cellEditorDate.value.length;
+    const field = timeClicked ? cellEditorTime : cellEditorDate;
+    const caret = timeClicked ? offset - cellEditorDate.value.length - 1 : offset;
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(caret, caret);
   }
 
   function closeFieldEditor() {
     if (btnEditorSave.disabled) return;
     const anchor = editingCell && editingCell.anchorEl;
-    [cellEditorText, cellEditorNumber].forEach(input => {
+    [cellEditorText, cellEditorNumber, cellEditorDateTime].forEach(input => {
       input.closest('td')?.classList.remove('cell-inline-editing');
       cellEditorDialog.insertBefore(input, cellEditorDateTimePanel);
       input.removeAttribute('aria-invalid');
@@ -3088,11 +3096,6 @@
     editingCell = null;
     cellEditorText.value = '';
     cellEditorNumber.value = '';
-    cellEditorNumber.hidden = true;
-    cellEditorText.hidden = true;
-    cellEditorDateTime.value = '';
-    datePickerSelectedDate = '';
-    datePickerSelectedTime = '00:00';
     cellEditorDateTimePanel.hidden = true;
   }
 
@@ -3102,7 +3105,7 @@
     let nextValue;
     try {
       if (kind === 'datetime') {
-        nextValue = dateTimeInputSec(cellEditorDateTime.value);
+        nextValue = dateTimeInputSec();
       } else if (kind === 'number') {
         nextValue = parsePastedCellText(cellEditorNumber.value, cellColumnType(col));
       } else {
@@ -3111,8 +3114,12 @@
     } catch (err) {
       cellEditorError.textContent = kind === 'number' ? err.message.replace('Paste requires', 'Enter') : err.message;
       cellEditorError.hidden = false;
-      if (kind === 'datetime') focusDateTimePicker();
-      else if (kind === 'number') {
+      if (kind === 'datetime') {
+        selectDataCell(cellEditorDateTime.closest('td'), false);
+        const input = cellEditorDateTime.querySelector('[aria-invalid="true"]') || cellEditorDate;
+        input.focus({ preventScroll: true });
+        positionFieldEditorPopover();
+      } else if (kind === 'number') {
         cellEditorNumber.setAttribute('aria-invalid', 'true');
         showToast(cellEditorError.textContent);
         selectDataCell(cellEditorNumber.closest('td'), false);
@@ -3162,7 +3169,10 @@
       if (kind === 'datetime') {
         reanchorDateTimeEditor();
         if (cellEditor.hidden) showToast(message);
-        else focusDateTimePicker();
+        else {
+          selectDataCell(cellEditorDateTime.closest('td'), false);
+          cellEditorDate.focus({ preventScroll: true });
+        }
       } else if (inlineEditorInput()) {
         const input = inlineEditorInput();
         showToast(message);
@@ -3536,7 +3546,7 @@
   }
 
   content.addEventListener('click', (e) => {
-    if (isClipboardInput(e.target)) return;
+    if (isClipboardInput(e.target) || cellEditorDateTime.contains(e.target)) return;
     if (e.target.closest('.cell-fill-handle')) return;
     const addButton = e.target.closest('.group-add-row[data-group-key]');
     if (addButton && content.contains(addButton) && !addButton.disabled) {
@@ -3578,7 +3588,7 @@
   });
 
   content.addEventListener('pointerdown', (e) => {
-    if (isClipboardInput(e.target)) return;
+    if (isClipboardInput(e.target) || cellEditorDateTime.contains(e.target)) return;
     if (e.button !== 0 && e.button !== 2) return;
     if (e.target.closest('.cell-fill-handle')) return;
     const cell = e.target.closest('td.data-cell');
@@ -3715,31 +3725,10 @@
   updateCellHistoryControls();
 
   document.addEventListener('click', (e) => {
-    const input = inlineEditorInput();
-    if (input) {
-      if (!input.closest('td')?.contains(e.target)) {
-        const targetCell = e.target.closest('td.data-cell');
-        if (targetCell && content.contains(targetCell)) {
-          // Select before writing: Grist can refresh synchronously during the
-          // update, detaching the original target before its click bubbles.
-          selectDataCell(targetCell, true, e.shiftKey);
-          e.preventDefault();
-          e.stopPropagation();
-        }
-        saveFieldEditor();
-        // Validation is synchronous: do not leave an invalid draft behind.
-        if (editingCell && !btnEditorSave.disabled) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      }
-      return;
-    }
-    if (cellEditor.hidden || !cellEditor.classList.contains('popover-mode')) return;
-    const anchor = editingCell && editingCell.anchorEl;
-    if (cellEditorDialog.contains(e.target) || (anchor && anchor.contains(e.target))) return;
+    if (!editingCell || cellEditorDialog.contains(e.target)
+        || editingCell.anchorEl?.closest('td')?.contains(e.target)) return;
     const targetCell = e.target.closest('td.data-cell');
-    const tableControl = content.contains(e.target) && e.target.closest('button');
+    const tableControl = editingCell.kind === 'datetime' && content.contains(e.target) && e.target.closest('button');
     if (targetCell && content.contains(targetCell)) {
       // Keep the clicked cell selected even if saving refreshes the table
       // before this click can reach its original target.
@@ -3757,36 +3746,42 @@
     }
   }, true);
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !cellEditor.hidden && cellEditor.classList.contains('popover-mode')) {
+    if (e.key === 'Escape' && !e.isComposing && !btnEditorSave.disabled && !cellEditor.hidden) {
       e.preventDefault();
       closeFieldEditor();
+      focusSelectedCell();
     }
   });
   window.addEventListener('resize', positionFieldEditorPopover);
   widgetScroll.addEventListener('scroll', positionFieldEditorPopover, { passive: true });
 
-  function onEditorKeydown(e) {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault();
-      saveFieldEditor();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      closeFieldEditor();
+  async function finishFieldEditor(direction) {
+    const editor = editingCell;
+    if (await saveFieldEditor() && editor && selectedCellMatches(editor.recordId, editor.col)) {
+      if (direction) moveSelectedCell(direction);
       focusSelectedCell();
     }
   }
-  async function onInlineEditorKeydown(e) {
+
+  function onPickerKeydown(e) {
+    if (e.isComposing || e.key !== 'Enter') return;
+    const day = e.target.closest('.date-picker-day');
+    const time = e.target.closest('.date-picker-time-option');
+    if (day || time || e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      if (day) selectDatePickerDate(day.dataset.date);
+      if (time) selectDatePickerTime(time.dataset.time);
+      finishFieldEditor();
+    }
+  }
+  function onInlineEditorKeydown(e) {
     if (e.isComposing) return;
     if ((e.key === 'Enter' && !(e.shiftKey && !e.ctrlKey && !e.metaKey && e.target === cellEditorText))
         || e.key === 'Tab') {
       e.preventDefault();
       e.stopPropagation();
-      const editor = editingCell;
       const direction = e.key === 'Tab' ? (e.shiftKey ? 'ArrowLeft' : 'ArrowRight') : null;
-      if (await saveFieldEditor() && editor && selectedCellMatches(editor.recordId, editor.col)) {
-        if (direction) moveSelectedCell(direction);
-        focusSelectedCell();
-      }
+      finishFieldEditor(direction);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -3796,14 +3791,22 @@
   }
   cellEditorText.addEventListener('keydown', onInlineEditorKeydown);
   cellEditorNumber.addEventListener('keydown', onInlineEditorKeydown);
-  cellEditorDateTimePanel.addEventListener('keydown', onEditorKeydown);
+  cellEditorDateTime.addEventListener('input', e => syncDateTimeDraft(e.target));
+  cellEditorDateTime.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') onInlineEditorKeydown(e);
+    else if (!e.shiftKey && e.target === cellEditorTime) {
+      e.preventDefault();
+      focusDateTimePicker();
+    }
+  });
+  cellEditorDateTimePanel.addEventListener('keydown', onPickerKeydown);
   datePickerPrev.addEventListener('click', () => shiftDatePickerMonth(-1));
   datePickerNext.addEventListener('click', () => shiftDatePickerMonth(1));
   datePickerPrevYear.addEventListener('click', () => shiftDatePickerMonth(-12));
   datePickerNextYear.addEventListener('click', () => shiftDatePickerMonth(12));
   datePickerGrid.addEventListener('click', (e) => {
     const day = e.target.closest('.date-picker-day[data-date]');
-    if (day && datePickerGrid.contains(day)) selectDatePickerDate(day.dataset.date);
+    if (day && datePickerGrid.contains(day)) selectDatePickerDate(day.dataset.date, e.detail > 0);
   });
   datePickerGrid.addEventListener('keydown', (e) => {
     const day = e.target.closest('.date-picker-day[data-date]');
@@ -3860,17 +3863,21 @@
   datePickerTimeDown.addEventListener('click', () => scrollDatePickerTimes(1));
   datePickerToday.addEventListener('click', () => {
     const now = dateTimeWallDate();
-    datePickerSelectedTime = `${String(now.getUTCHours()).padStart(2, '0')}`
+    cellEditorTime.value = `${String(now.getUTCHours()).padStart(2, '0')}`
       + `:${now.getUTCMinutes() < 30 ? '00' : '30'}`;
     selectDatePickerDate(utcDateKey(now));
   });
   datePickerClear.addEventListener('click', () => {
-    datePickerSelectedDate = '';
-    renderDateTimePicker();
+    cellEditorDate.value = '';
+    cellEditorTime.value = '';
+    syncDateTimeDraft();
     datePickerToday.focus();
   });
-  btnEditorCancel.addEventListener('click', closeFieldEditor);
-  btnEditorSave.addEventListener('click', saveFieldEditor);
+  btnEditorCancel.addEventListener('click', () => {
+    closeFieldEditor();
+    focusSelectedCell();
+  });
+  btnEditorSave.addEventListener('click', () => finishFieldEditor());
 
   function renderCell(val, col, record) {
     const type = columnBaseType(columnTypes[col] || writableColumnTypes[col]);

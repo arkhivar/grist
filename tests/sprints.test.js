@@ -651,7 +651,7 @@ await test('H19: toolbar history buttons undo and redo a saved cell edit', async
   await waitFor(() => calls.update.length === before + 1, 'toolbar undo');
   await flush();
   assertEq(calls.update[calls.update.length - 1][0].fields.startsAt,
-    Date.parse('2026-07-16T13:45:00Z') / 1000, 'undo DateTime value');
+    Date.parse('2026-07-16T13:45:30Z') / 1000, 'undo must restore the original DateTime seconds');
   assertEq(cellText(1, 'startsAt'), '2026-07-16 23:45 (Thu)', 'undo rendering');
   assert(!redo.disabled, 'Redo did not enable after undo');
 

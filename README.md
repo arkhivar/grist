@@ -68,7 +68,7 @@ To use the five recent students, serve Filters and Sprints from the same origin 
 
 ## Editing fields
 
-Sprints and Salaries share the same cell controls. Click a lesson cell to select it. For enabled text, choice or number fields, click again at the character you want to edit. The caret follows the pointer, with no double-click timing requirement.
+Sprints and Salaries share the same cell controls. Click a lesson cell to select it. For editable Text, Choice, number or DateTime fields, click again at the character you want to edit. The caret follows the pointer, with no double-click timing requirement.
 
 | Action | Control |
 | --- | --- |
@@ -79,7 +79,10 @@ Sprints and Salaries share the same cell controls. Click a lesson cell to select
 | Clear a writable selection | Press **Backspace**. A rectangle clears in one Undo step. Backspace on a focused payment period clears that one link. |
 
 - **Text and numbers.** In Sprints, choose writable Text fields under **Display settings → Editable fields**. Writable `notes` and legacy `C` start enabled. A visible writable Text or Choice grouping field is editable automatically. Saving a new group value moves the row, and clearing it sends the row to **(empty)**. Salaries enables writable class Text and Choice fields automatically and can toggle a class checkbox on its second click. Int fields require whole numbers.
-- **Dates.** Select a writable DateTime and click again, or press **Enter / F2**, for the calendar and time picker. **OK** or clicking outside saves. **Cancel / Escape** discards. Times display and copy in VLAT with the weekday, e.g. `2026-10-10 15:00 (Sat)`. Date-only values use UTC. Sprints keeps the active DateTime grouping field out of the picker.
+- **Dates.** In a writable DateTime cell such as `start` or `end`, click once to select the cell, then click the date or time where you want the caret. To change `2026-10-10 15:00 (Sat)` to `15:07` that day, edit the minutes or press **Ctrl/Cmd+A** in the time field and type `15:07`. The weekday updates when you edit the date. Clicking a calendar day selects the time field so you can type an exact time immediately. You can also choose a time from the scrollable list.
+
+  Press **Enter**, click **OK**, or click elsewhere to save the whole edit in one Undo step. An invalid time such as `25:70` stays open for correction. **Escape** or **Cancel** discards the draft. If the edit moves the selected lesson to another date group, that group opens. DateTime values display and copy in Vladivostok time and save in UTC. Date-only values use their UTC calendar date.
+
 - **References.** Search for a linked record by its display name. A single Reference saves on selection. For a Reference List, select the records and click **Save**. Calculated fields are read-only. Fresh Attendance period references with an empty formula can take their first explicit assignment. Payment rows have editors only for their writable period links.
 
 ### Cell selection, copy/paste, and fill

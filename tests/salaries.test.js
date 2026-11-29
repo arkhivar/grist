@@ -346,22 +346,31 @@ async function main() {
   doc.getElementById('btn-undo').click();
   await waitFor(() => attendance.wage[0] === -100 && !doc.getElementById('btn-redo').disabled);
 
-  // DateTime keeps its VLAT calendar and regrouping while Text/Choice are in-cell.
+  // Editing the lesson's VLAT date reveals its new month, including on Undo and Redo.
+  month('July 2026').querySelector('.group-header').click();
+  assert(month('July 2026').classList.contains('collapsed'));
   cell('datetime').click();
   key(cell('datetime'), 'F2');
   assert.equal(doc.getElementById('cell-editor').hidden, false);
   assert(doc.querySelector('#cell-editor .cell-editor-dialog.date-mode'));
-  assert.equal(doc.querySelector('td.cell-inline-editing'), null);
+  assert.equal(doc.getElementById('cell-editor-date').closest('td'), cell('datetime'));
   doc.querySelector('.date-picker-day[data-date="2026-07-31"]').click();
   doc.getElementById('btn-editor-save').click();
   await waitFor(() => cell('datetime')?.closest('.group') === month('July 2026')
     && doc.getElementById('cell-editor').hidden);
   assert.equal(attendance.datetime[0], Date.parse('2026-07-30T14:30:00Z') / 1000);
   assert.equal(month('July 2026').querySelector('.group-badge').textContent, '2');
+  assert(!month('July 2026').classList.contains('collapsed'));
   assert.equal(month('August 2026').querySelector('.group-badge').textContent, '1');
-  doc.getElementById('btn-undo').click();
-  await waitFor(() => cell('datetime')?.closest('.group') === month('August 2026')
-    && !doc.getElementById('btn-redo').disabled);
+  for (const [action, destination] of [['undo', 'August'], ['redo', 'July'], ['undo', 'August']]) {
+    month(destination + ' 2026').querySelector('.group-header').click();
+    assert(month(destination + ' 2026').classList.contains('collapsed'));
+    doc.getElementById('btn-' + action).click();
+    await waitFor(() => cell('datetime')?.closest('.group') === month(destination + ' 2026')
+      && !doc.getElementById(action === 'undo' ? 'btn-redo' : 'btn-undo').disabled);
+    assert(!month(destination + ' 2026').classList.contains('collapsed'));
+    assert(cell('datetime').classList.contains('cell-selected'));
+  }
   assert.equal(attendance.datetime[0], Date.parse('2026-07-31T14:30:00Z') / 1000);
   assert.equal(month('August 2026').querySelector('.group-badge').textContent, '2');
   const studentCell = doc.querySelector('[data-cell-id="1"][data-cell-col="students"]');
