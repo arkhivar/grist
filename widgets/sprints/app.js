@@ -851,23 +851,21 @@
     });
   }
 
-  function rowForRecordId(id) {
-    const key = String(id);
-    return [...content.querySelectorAll('tr[data-record-id]')]
-      .find(row => row.dataset.recordId === key) || null;
-  }
-
   function startPendingRowAnimations() {
+    if (!pendingRowAnimations.size) return;
     const now = Date.now();
+    const rows = new Map();
+    for (const row of content.querySelectorAll('tr[data-record-id]')) rows.set(row.dataset.recordId, row);
+    const reduced = prefersReducedMotion();
     pendingRowAnimations.forEach((entry, id) => {
       if (entry.expires <= now) {
         clearTimeout(entry.timer);
         pendingRowAnimations.delete(id);
         return;
       }
-      const row = rowForRecordId(id);
+      const row = rows.get(id);
       if (!row) return;
-      if (prefersReducedMotion()) {
+      if (reduced) {
         clearTimeout(entry.timer);
         pendingRowAnimations.delete(id);
         row.classList.remove(entry.className);
@@ -885,27 +883,18 @@
     });
   }
 
-  function queueRowAnimation(id, className, duration) {
-    if (id == null || id === 'unknown') return;
-    const key = String(id);
-    const previous = pendingRowAnimations.get(key);
-    if (previous) clearTimeout(previous.timer);
-    pendingRowAnimations.set(key, {
-      expires: Date.now() + 5000,
-      className,
-      duration,
-      row: null,
-      timer: null,
-    });
-    startPendingRowAnimations();
-  }
-
-  function queueDuplicateAnimation(id) {
-    queueRowAnimation(id, 'row-enter', 950);
+  function queueRowAnimations(ids, className, duration) {
+    const expires = Date.now() + 5000;
+    for (const id of ids) {
+      const key = String(id);
+      const previous = pendingRowAnimations.get(key);
+      if (previous) clearTimeout(previous.timer);
+      pendingRowAnimations.set(key, { expires, className, duration, row: null, timer: null });
+    }
   }
 
   function queueMoveAnimations(ids) {
-    ids.forEach(id => queueRowAnimation(id, 'row-moved', 850));
+    queueRowAnimations(ids, 'row-moved', 850);
   }
 
   // Diagnostics: per-column type detection + first raw value shown with
@@ -1664,6 +1653,7 @@
       + '<th class="col-actions" aria-hidden="true"></th>';
     const moveContext = getRecordMoveContext();
     const dragEnabled = moveContext.enabled;
+    const previews = groupLessonPreviews(group, cols);
     const classRowHtml = rec => {
       const idStr = String(rec.id);
       const sel   = selectedIds.has(idStr);
@@ -1682,7 +1672,8 @@
       + ` draggable="false" aria-pressed="${String(sel)}" title="${esc(gripTitle)}"`
       + ` aria-label="${esc(gripLabel)} ${esc(idStr)}">${gripIconHtml()}</button></td>`
       + `${cols.map(c => renderTableCell(rec, c)).join('')}`
-      + `<td class="row-actions">${rowActionsHtml(rec)}</td></tr>`;
+      + `<td class="row-actions">${rowActionsHtml(rec)}</td></tr>`
+      + (previews.afterRow.get(Number(rec.id)) || '');
     };
     const tbody = typeof salaryTableRowsHtml === 'function'
       ? salaryTableRowsHtml(cols, group, classRowHtml) : group.records.map(classRowHtml).join('');
@@ -1691,7 +1682,7 @@
       + `${buildColGroup(cols)}
       <caption>${T.groupCaption} ${esc(groupLabel)}</caption>
       <tbody>${tbody}</tbody>
-      <tfoot><tr>${footer}</tr>${groupLessonPreviews(group, cols)}</tfoot>
+      <tfoot><tr>${footer}</tr>${previews.footer}</tfoot>
     </table></div>`;
   }
 
@@ -1935,7 +1926,7 @@
     const redoLabel = redoEntry
       ? `${T.redo} ${redoEntry.label} (Ctrl/Cmd+Y)`
       : T.nothingToRedo;
-    const busy = cellHistoryBusy || footerWritesActive();
+    const busy = cellHistoryBusy || lessonWritesActive();
     btnUndo.disabled = busy || !undoEntry;
     btnRedo.disabled = busy || !redoEntry;
     btnUndo.title = undoLabel;
@@ -2030,7 +2021,7 @@
   }
 
   async function replayCellHistory(direction) {
-    if (cellHistoryBusy || footerWritesActive()) return;
+    if (cellHistoryBusy || lessonWritesActive()) return;
     const isUndo = direction === 'undo';
     const source = isUndo ? cellUndoStack : cellRedoStack;
     const destination = isUndo ? cellRedoStack : cellUndoStack;
@@ -2081,7 +2072,7 @@
           await grist.docApi.applyUserActions([
             ['AddRecord', entry.tableId, entry.id, entry.fields],
           ], { parseStrings: false });
-          queueRowAnimation(entry.id, 'row-enter', 950);
+          queueRowAnimations([entry.id], 'row-enter', 950);
         }
         source.pop();
         destination.push(entry);
@@ -3342,39 +3333,60 @@
       || !salaryPeriodReference(value).empty;
   }
 
-  async function duplicateRecordById(idStr) {
-    const recordId = validRecordId(idStr);
-    recordActionDiagnostic('Duplicate', 'start', `record=${recordId}`);
-    const raw = typeof salaryFetchClassRecord === 'function'
-      ? await salaryFetchClassRecord(recordId)
-      : await grist.viewApi.fetchSelectedRecord(recordId, {
-        cellFormat: 'typed', expandRefs: false, includeColumns: 'all',
-      });
-    if (!raw) throw new Error(`Record ${recordId} is no longer available`);
-    const writable = await getWritableColumnIds();
-    const typedFields = {};
-    const fields = {};
-    for (const colId of writable) {
-      if (Object.prototype.hasOwnProperty.call(raw, colId) && shouldCopyRecordField(colId, raw[colId])) {
-        typedFields[colId] = raw[colId];
-        fields[colId] = normalizeTypedCell(raw[colId]);
+  // Share only in-flight reads from the same visible selection.
+  const duplicateReadsBySelection = new WeakMap();
+  function pendingDuplicateRead(cache, key, read) {
+    if (!cache.has(key)) cache.set(key, read().finally(() => cache.delete(key)));
+    return cache.get(key);
+  }
+
+  async function readDuplicateLessonFields(ids) {
+    const recordIds = [...new Set(ids.map(validRecordId))];
+    const selection = allRecords;
+    if (!duplicateReadsBySelection.has(selection)) duplicateReadsBySelection.set(selection, new Map());
+    const pending = duplicateReadsBySelection.get(selection);
+    const metadata = getWritableColumnIds().then(writable => ({ writable, tableId: selectedTableId }));
+    const options = { cellFormat: 'typed', expandRefs: false, includeColumns: 'all' };
+    const salary = typeof salaryResolveClassTableId === 'function';
+    const wantTable = salary || (recordIds.length > 1 && grist.viewApi?.fetchSelectedTable);
+    const reads = recordIds.map(id => pendingDuplicateRead(pending, id, async () => {
+      if (wantTable || pending.has('table')) {
+        const rowFor = await pendingDuplicateRead(pending, 'table', async () => {
+          const table = salary ? await grist.docApi.fetchTable((await metadata).tableId)
+            : await grist.viewApi.fetchSelectedTable(options);
+          return tableRecordReader(table);
+        });
+        return rowFor(id);
       }
-    }
-    // Keep the duplicate beside its source in Grist's underlying row order.
-    // manualSort is a special writable column, so it is fetched separately
-    // from the normal writable-column list and copied only when numeric.
-    if (typeof raw.manualSort === 'number' && Number.isFinite(raw.manualSort)) {
-      typedFields.manualSort = raw.manualSort;
-      fields.manualSort = raw.manualSort;
-    }
-    recordActionDiagnostic('Duplicate payload', 'ok',
-      `record=${recordId} · typed: ${fieldTypeSummary(typedFields)} · normalized: ${fieldTypeSummary(fields)}`);
-    const created = await activeTableOps().create({ fields }, { parseStrings: false });
-    const createdId = created && created.id != null ? created.id : 'unknown';
-    recordActionDiagnostic('Duplicate', 'ok',
-      `source=${recordId} · created=${createdId}`);
-    queueDuplicateAnimation(createdId);
-    return createdId;
+      const row = await grist.viewApi.fetchSelectedRecord(id, options);
+      // Grist may echo the requested ID with undefined cells after the row was deleted.
+      if (!row || (row.id != null && Number(row.id) !== id)
+          || !Object.keys(row).some(col => col !== 'id' && row[col] !== undefined))
+        throw new Error(`Record ${id} is no longer available`);
+      return row;
+    }));
+    const results = await Promise.allSettled([metadata, ...reads]);
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+    const { writable, tableId } = results[0].value;
+    const fieldsById = new Map();
+    recordIds.forEach((id, index) => {
+      const raw = results[index + 1].value;
+      const fields = {};
+      for (const col of writable) {
+        if (Object.hasOwn(raw, col) && shouldCopyRecordField(col, raw[col]))
+          fields[col] = normalizeTypedCell(raw[col]);
+      }
+      // Grist keeps copies beside their sources using its special writable sort column.
+      if (Number.isFinite(raw.manualSort)) fields.manualSort = raw.manualSort;
+      fieldsById.set(id, fields);
+      if (index === 0) {
+        const typed = Object.fromEntries(Object.keys(fields).map(col => [col, raw[col]]));
+        recordActionDiagnostic('Duplicate payload', 'ok',
+          `record=${id} · typed: ${fieldTypeSummary(typed)} · normalized: ${fieldTypeSummary(fields)}`);
+      }
+    });
+    return { tableId, fieldsById };
   }
 
   async function deleteRecordsByIds(idStrings) {
@@ -3395,21 +3407,6 @@
       btn.textContent = '✕';
       btn.title = T.delRecord;
       btn.setAttribute('aria-label', T.delRecord);
-    }
-  }
-
-  async function onDuplicate(btn, idStr) {
-    const rec = allRecords.find(r => String(r.id) === idStr);
-    if (!rec) return;
-    btn.disabled = true;
-    try {
-      await duplicateRecordById(idStr);
-      // No local mutation: Grist will send onRecords → re-render.
-    } catch (err) {
-      showToast(actionErrorMessage('Duplicate', err));
-    } finally {
-      // Re-enabled if the DOM was not rebuilt in the meantime.
-      if (btn.isConnected) btn.disabled = false;
     }
   }
 
@@ -3522,7 +3519,10 @@
     const btn = e.target.closest('button[data-act]');
     if (btn && content.contains(btn) && !btn.disabled) {
       const idStr = btn.dataset.id;
-      if (btn.dataset.act === 'dup') onDuplicate(btn, idStr);
+      if (btn.dataset.act === 'dup') {
+        try { queueDuplicateLessons([idStr], null, btn.closest('tr[data-record-id]')); }
+        catch (error) { showToast(actionErrorMessage('Duplicate', error)); }
+      }
       else if (btn.dataset.act === 'del') onDelete(btn, idStr);
       return;
     }

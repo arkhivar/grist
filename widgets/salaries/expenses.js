@@ -352,7 +352,7 @@ function salaryIsSameClassSelection(selectedRecords) {
 function salaryReceiveClassSelection(selectedRecords) {
   const same = salaryIsSameClassSelection(selectedRecords);
   salaryLastSelectedRecords = selectedRecords;
-  if (same && footerWritesActive(salaryClassSelectionKey)) {
+  if (same && lessonWritesActive(salaryClassSelectionKey)) {
     salaryDeferredClassRefresh = true;
     return;
   }
@@ -365,7 +365,7 @@ function salaryReceiveClassSelection(selectedRecords) {
 }
 
 function salaryResumeFooterSelection() {
-  if (!salaryDeferredClassRefresh || footerWritesActive(salaryClassSelectionKey)) return;
+  if (!salaryDeferredClassRefresh || lessonWritesActive(salaryClassSelectionKey)) return;
   salaryDeferredClassRefresh = false;
   salaryReceiveClassSelection(salaryLastSelectedRecords);
 }
@@ -373,17 +373,22 @@ function salaryResumeFooterSelection() {
 async function salaryLoadCreatedLessons(entries, selectionKey) {
   const request = salaryClassColumnsRequest;
   const current = () => selectionKey === salaryClassSelectionKey;
-  let changed;
+  const added = entries.filter(entry => !entry.duplicateOf);
+  if (!current() && !added.length) return;
+  let changed = [];
   // The following read includes callbacks already received. A later one may describe a newer edit.
   if (current()) salaryDeferredClassRefresh = false;
   try {
     const classes = await grist.docApi.fetchTable(await salaryResolveClassTableId());
     if (!Array.isArray(classes.id)) throw new Error('Attendance rows are unavailable');
-    const indices = new Map(classes.id.map((id, index) => [Number(id), index]));
-    changed = entries.filter(entry => !storedRowMatchesFields(classes, indices.get(entry.id), entry.fields));
+    if (added.length) {
+      const indices = new Map(classes.id.map((id, index) => [Number(id), index]));
+      changed = added.filter(entry => !storedRowMatchesFields(classes, indices.get(entry.id), entry.fields));
+    }
     let applied = false;
     if (current() && request === salaryClassColumnsRequest) {
       await salaryLoadClassColumns(salaryLastSelectedRecords, records => {
+        queueRowAnimations(entries.filter(entry => entry.duplicateOf).map(entry => entry.id), 'row-enter', 950);
         applyCreatedLessons(records, entries);
         applied = true;
       }, { keepPayments: true, storedClasses: classes });

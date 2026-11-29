@@ -316,22 +316,20 @@
   });
 
   // ── Bulk duplicate ────────────────────────────────────────
-  btnSelDup.addEventListener('click', async () => {
+  btnSelDup.addEventListener('click', () => {
     if (selectedIds.size === 0) return;
-    setSelBarDisabled(true);
+    const ids = [...selectedIds];
+    const selection = lessonSource.selection;
     try {
-      for (const idStr of [...selectedIds]) {
-        const rec = allRecords.find(record => String(record.id) === idStr);
-        if (!rec) continue;
-        await duplicateRecordById(idStr);
-      }
-      selectedIds.clear();
-      selectionAnchorId = null;
-      finishSelectionChange();
+      queueDuplicateLessons(ids, () => {
+        if (lessonSource.selection !== selection || selectedIds.size !== ids.length
+            || !ids.every(id => selectedIds.has(id))) return;
+        selectedIds.clear();
+        selectionAnchorId = null;
+        finishSelectionChange();
+      });
     } catch (err) {
       showToast(actionErrorMessage('Duplicate selection', err));
-    } finally {
-      setSelBarDisabled(false);
     }
   });
 
@@ -491,26 +489,24 @@
     if (!button || !rowContextState || rowContextBusy || cellHistoryBusy) return;
     const { ids, anchor } = rowContextState;
     const deleting = button.dataset.rowCommand === 'delete';
-    closeRowContextMenu(false);
+    closeRowContextMenu(!deleting);
+    if (!deleting) {
+      try {
+        queueDuplicateLessons(ids, () =>
+          showToast(`Duplicated ${ids.length} ${ids.length === 1 ? 'row' : 'rows'}`, 'success'));
+      } catch (error) { showToast(actionErrorMessage('Duplicate rows', error)); }
+      return;
+    }
     rowContextBusy = true;
     setSelBarDisabled(true);
-    let completed = 0;
     try {
-      if (deleting) {
-        await deleteRecordsByIds(ids);
-        ids.forEach(id => selectedIds.delete(id));
-        if (selectedCell && ids.includes(selectedCell.recordId)) clearSelectedCell();
-      } else {
-        for (const id of ids) {
-          await duplicateRecordById(id);
-          completed++;
-        }
-      }
+      await deleteRecordsByIds(ids);
+      ids.forEach(id => selectedIds.delete(id));
+      if (selectedCell && ids.includes(selectedCell.recordId)) clearSelectedCell();
       finishSelectionChange();
-      showToast(`${deleting ? 'Deleted' : 'Duplicated'} ${ids.length} ${ids.length === 1 ? 'row' : 'rows'}`, 'success');
+      showToast(`Deleted ${ids.length} ${ids.length === 1 ? 'row' : 'rows'}`, 'success');
     } catch (err) {
-      const action = deleting ? 'Delete rows' : `Duplicate rows (${completed}/${ids.length} completed)`;
-      showToast(actionErrorMessage(action, err));
+      showToast(actionErrorMessage('Delete rows', err));
     } finally {
       rowContextBusy = false;
       setSelBarDisabled(false);

@@ -61,8 +61,11 @@ npm test      # discovers and runs every tests/*.test.js suite
   Select By linking, and saved view options.
 - `selectedTable.destroy()` is called with an **array** of ids (even for one
   record) — some TableOperations builds reject the scalar response otherwise.
-- Duplicates re-fetch the source record with `cellFormat: 'typed'` and
-  unexpanded references, then copy only writable columns plus `manualSort`.
+- Duplicates fetch fresh raw source values and copy writable columns plus
+  `manualSort`. Sprints reads typed, unexpanded references. Salaries reads
+  the resolved Attendance table. Bulk duplicates share the source read and
+  write as a batch. Pending copies appear below their original lessons and
+  stay outside cell selection, payment rows and widget Undo.
 - Re-adding / re-pointing a custom widget resets its data selection; the owner
   re-links via ⋮ → Edit data selection → Select By.
 
@@ -129,7 +132,7 @@ rows support edits to their period references. A toolbar button re-fetches Trans
 selection changes race-safe and never treat a failed expense fetch as zero
 payments.
 
-## Current state (v7.81)
+## Current state (v7.82)
 
 - Salaries has an optional persisted `salaryPeriodView`: `calendar` (default,
   Calendar months) or `payroll` (Weekly, with manual months containing ISO weeks).

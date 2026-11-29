@@ -41,17 +41,24 @@ function referenceClipboardCell(record, col) {
     text: labels.length > 1 ? JSON.stringify(labels) : labels[0] || '' };
 }
 
+function tableRecordReader(table) {
+  if (!Array.isArray(table?.id)) throw new Error('Grist returned an invalid source table.');
+  const indices = new Map(table.id.map((id, index) => [Number(id), index]));
+  const columns = Object.keys(table).filter(col => Array.isArray(table[col]));
+  return id => {
+    const index = indices.get(Number(id));
+    if (index == null) throw new Error(`Class record ${id} is unavailable`);
+    return Object.fromEntries(columns.map(col => [col, table[col][index]]));
+  };
+}
+
 async function referenceWriteRecords(ids) {
   if (typeof salaryFetchClassRecord !== 'function')
     return new Map(await Promise.all(ids.map(async id => [id, await fetchReferenceSourceRecord(id)])));
   // A range paste reads the original Attendance table once, rather than once per cell.
   const table = await grist.docApi.fetchTable(await activeTableOps().getTableId());
-  const indices = new Map((table.id || []).map((id, index) => [Number(id), index]));
-  return new Map(ids.map(id => {
-    const index = indices.get(id);
-    if (index == null) throw new Error(`Class record ${id} is unavailable`);
-    return [id, Object.fromEntries(Object.entries(table).map(([col, values]) => [col, values[index]]))];
-  }));
+  const rowFor = tableRecordReader(table);
+  return new Map(ids.map(id => [id, rowFor(id)]));
 }
 
 async function pastedReferenceValue(input, col, reads, isCurrent) {

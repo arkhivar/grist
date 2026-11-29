@@ -114,7 +114,7 @@ function sprintCaptureLesson(group, context) {
 }
 
 function sprintReceiveLessonRecords(records) {
-  if (footerWritesActive(sprintLessonSelection) && records.length && allRecords.length) {
+  if (lessonWritesActive(sprintLessonSelection) && records.length && allRecords.length) {
     const student = sprintLessonStudentColumn(allRecords);
     const labels = row => JSON.stringify(student ? row[student] : null);
     const incoming = new Map(records.map(row => [Number(row.id), labels(row)]));
@@ -139,9 +139,13 @@ async function sprintCurrentLessonRows() {
 }
 
 async function sprintLoadCreatedLessons(entries, selection) {
-  const table = await grist.docApi.fetchTable(entries[0].tableId);
-  const indices = new Map(table.id.map((id, index) => [Number(id), index]));
-  const mismatches = entries.filter(({ id, fields }) => !storedRowMatchesFields(table, indices.get(id), fields));
+  const added = entries.filter(entry => !entry.duplicateOf);
+  let mismatches = [];
+  if (added.length) {
+    const table = await grist.docApi.fetchTable(added[0].tableId);
+    const indices = new Map(table.id.map((id, index) => [Number(id), index]));
+    mismatches = added.filter(({ id, fields }) => !storedRowMatchesFields(table, indices.get(id), fields));
+  }
   if (selection === sprintLessonSelection) {
     const deferred = sprintDeferredLessonRecords;
     let records = deferred || allRecords;
@@ -153,15 +157,13 @@ async function sprintLoadCreatedLessons(entries, selection) {
     }
     if (selection === sprintLessonSelection) {
       sprintDeferredLessonRecords = null;
-      for (const entry of entries) {
-        if (!mismatches.includes(entry)) queueRowAnimation(entry.id, 'row-enter', 950);
-      }
+      queueRowAnimations(entries.filter(entry => !mismatches.includes(entry)).map(entry => entry.id), 'row-enter', 950);
       applyCreatedLessons(records, entries);
     }
   }
   if (mismatches.length)
     throw new Error(`Grist created ${mismatches.map(entry => '#' + entry.id).join(', ')} but did not retain the assigned field values. Check column defaults, formulas, or triggers.`);
-  showToast(entries.length === 1 ? T.addRow : `Added ${entries.length} lessons`, 'success');
+  if (added.length) showToast(added.length === 1 ? T.addRow : `Added ${added.length} lessons`, 'success');
 }
 
 async function sprintResumeLessonSelection() {
@@ -176,7 +178,7 @@ async function sprintResumeLessonSelection() {
     } catch (error) { showToast(actionErrorMessage('Refresh lessons', error)); }
   }
   if (records && selection === sprintLessonSelection) {
-    if (footerWritesActive(selection)) sprintReceiveLessonRecords(records);
+    if (lessonWritesActive(selection)) sprintReceiveLessonRecords(records);
     else applyCreatedLessons(records, []);
   }
 }

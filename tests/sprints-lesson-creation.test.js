@@ -137,6 +137,131 @@ async function check(description, run, options) {
 }
 
 async function main() {
+  await check('three duplicate clicks show adjacent copies immediately and share a fresh typed read', async h => {
+    const source = h.doc.querySelector('tr[data-record-id="11"]');
+    const button = source.querySelector('[data-act="dup"]');
+    const api = h.win.grist.viewApi;
+    const fetch = api.fetchSelectedRecord;
+    let release;
+    const blocked = new Promise(resolve => { release = resolve; });
+    let reads = 0;
+    api.fetchSelectedRecord = async (id, options) => {
+      assert.equal(id, 11);
+      assert.equal(options.cellFormat, 'typed');
+      assert.equal(options.expandRefs, false);
+      assert.equal(options.includeColumns, 'all');
+      reads++;
+      await blocked;
+      const raw = await fetch(id, options);
+      return { ...raw, start: ['D', raw.start, 'Asia/Vladivostok'], totalFormula: 123 };
+    };
+    h.rows[0].manualSort = 7.5;
+    h.rows[0].notes = 'Updated in Grist before the click';
+    const pending = () => [...h.doc.querySelectorAll('tbody tr[data-duplicate-of="11"]')];
+    for (let n = 1; n <= 3; n++) {
+      assert(button.isConnected && !button.disabled, 'source button cannot accept the next click');
+      button.click();
+      assert.equal(pending().length, n, 'one immediate preview for each requested copy');
+      let next = source;
+      for (let i = 0; i < n; i++) {
+        next = next.nextElementSibling;
+        assert.equal(next?.dataset.duplicateOf, '11');
+        assert(!next.hasAttribute('data-record-id') && !next.querySelector('button,input,[contenteditable=true]'));
+      }
+    }
+    await waitFor(() => reads > 0, 'fresh source read');
+    assert.equal(reads, 1, 'concurrent copies of the same lesson reread its source');
+    assert.equal(h.calls.addRequests, 0);
+    release();
+    await waitFor(() => h.calls.creates.length === 3 && h.ids().includes(102) && !pending().length, 'saved copies');
+    for (const { fields } of h.calls.creates) assert.deepEqual(fields, {
+      student: ['L', 41], sprint: 'Sprint A', start: h.rows[0].start,
+      notes: 'Updated in Grist before the click', manualSort: 7.5,
+    });
+    assert(h.undo.disabled, 'duplicates unexpectedly entered cell history');
+  });
+
+  await check('selection-bar duplication copies the selected rows with one raw read and one write', async h => {
+    const api = h.win.grist.viewApi;
+    const fetch = api.fetchSelectedTable;
+    let rawReads = 0;
+    api.fetchSelectedTable = async options => {
+      if (options.cellFormat === 'typed') {
+        rawReads++;
+        assert.equal(options.expandRefs, false);
+        assert.equal(options.includeColumns, 'all');
+      }
+      return fetch(options);
+    };
+    h.doc.querySelector('.row-grip[data-id="11"]').click();
+    h.doc.querySelector('.row-grip[data-id="13"]').dispatchEvent(
+      new h.win.MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    h.doc.getElementById('btn-sel-dup').click();
+    for (const id of [11, 13])
+      assert.equal(h.doc.querySelector(`tr[data-record-id="${id}"]`).nextElementSibling?.dataset.duplicateOf, String(id));
+    await waitFor(() => h.calls.creates.length === 2 && !h.doc.querySelector('[data-duplicate-of]'), 'bulk copies');
+    assert.equal(rawReads, 1);
+    assert.equal(h.calls.addRequests, 1);
+    assert.deepEqual(h.calls.creates.map(r => r.fields.notes).sort(), [h.rows[0].notes, h.rows[2].notes].sort());
+    assert.equal(h.ids('Sprint A').length, 3);
+    assert.equal(h.ids('Sprint B').length, 2);
+  });
+
+  await check('a missing bulk source cancels the gesture and a later single copy can succeed', async h => {
+    const fetch = h.win.grist.viewApi.fetchSelectedTable;
+    h.win.grist.viewApi.fetchSelectedTable = async options => {
+      const raw = await fetch(options);
+      if (options.cellFormat !== 'typed') return raw;
+      const missing = raw.id.indexOf(12);
+      return Object.fromEntries(Object.entries(raw).map(([col, values]) =>
+        [col, values.filter((_, index) => index !== missing)]));
+    };
+    h.doc.querySelector('.row-grip[data-id="11"]').click();
+    h.doc.querySelector('.row-grip[data-id="12"]').dispatchEvent(
+      new h.win.MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    h.doc.getElementById('btn-sel-dup').click();
+    assert.equal(h.doc.querySelectorAll('tbody tr[data-duplicate-of]').length, 2);
+    await waitFor(() => !h.doc.querySelector('[data-duplicate-of]') && h.doc.getElementById('toast').textContent,
+      'missing source error');
+    assert.equal(h.calls.addRequests, 0, 'a missing selected source allowed a partial bulk copy');
+    assert.match(h.doc.getElementById('toast').textContent, /12/);
+    h.doc.querySelector('button[data-act="dup"][data-id="11"]').click();
+    await waitFor(() => h.calls.creates.length === 1 && h.ids().includes(100), 'independent duplicate');
+  });
+
+  await check('a deleted lesson echoed by ID and undefined fields creates no blank copy', async h => {
+    const api = h.win.grist.viewApi;
+    const fetch = api.fetchSelectedRecord;
+    api.fetchSelectedRecord = async id => ({ id, notes: undefined, manualSort: undefined });
+    const duplicate = () => h.doc.querySelector('button[data-act="dup"][data-id="11"]').click();
+    duplicate();
+    assert(h.doc.querySelector('[data-duplicate-of="11"]'));
+    await waitFor(() => !h.doc.querySelector('[data-duplicate-of]') && h.doc.getElementById('toast').textContent,
+      'deleted source feedback');
+    assert.match(h.doc.getElementById('toast').textContent, /11/);
+    assert.equal(h.calls.addRequests, 0);
+    api.fetchSelectedRecord = fetch;
+    duplicate();
+    await waitFor(() => h.ids().includes(100) && !h.doc.querySelector('[data-duplicate-of]'), 'fresh source on retry');
+    assert.equal(h.calls.creates.length, 1);
+    assert.deepEqual(h.calls.creates[0].fields.student, ['L', 41]);
+  });
+
+  await check('an incomplete write acknowledgement refreshes the selection without sending the duplicate twice', async h => {
+    const api = h.win.grist.docApi;
+    const apply = api.applyUserActions;
+    api.applyUserActions = async (actions, options) => {
+      await apply(actions, options);
+      return { retValues: [] };
+    };
+    h.doc.querySelector('button[data-act="dup"][data-id="11"]').click();
+    await waitFor(() => h.ids().includes(100) && !h.doc.querySelector('[data-duplicate-of]'), 'refreshed copy');
+    assert.equal(h.calls.addRequests, 1);
+    assert.equal(h.calls.creates.length, 1);
+    assert.match(h.doc.getElementById('toast').textContent, /incomplete/i);
+    assert(h.undo.disabled);
+  });
+
   await check('rapid additions capture the student, sprint and first local day and retain individual history', async h => {
     const gate = h.holdNextAdd();
     const button = h.add();

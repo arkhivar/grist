@@ -12,7 +12,7 @@ const lessonSource = {
     // Monthly items can create a dated lesson in a previously collapsed week.
     if (!salaryPayrollActive()) return;
     for (const entry of entries) {
-      if (entry.view === salaryPeriodView && entry.groupKey.startsWith('payroll-monthly:'))
+      if (!entry.duplicateOf && entry.view === salaryPeriodView && entry.groupKey.startsWith('payroll-monthly:'))
         salaryRevealClassPeriod(entry.id);
     }
   },

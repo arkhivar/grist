@@ -81,9 +81,11 @@ const doc = win.document;
 const calls = { ready: [], setOption: [], create: [], update: [], destroy: [], actions: [] };
 let createdGroupValue = null;
 let createdFields = {};
+let createdRows = [];
 let createdExists = true;
 let onRecordsCb = null;
 let onOptionsCb = null;
+let selectedRecords = [];
 
 const RECORDS = [
   { id: 1, date: '2026-07-16T00:00:00.000Z', C: true,  students: 'V..Petrichenko', weekday: 'Thu', count: -1425, performance: 'TR', sprint: 'Sprint 13', startsAt: '2026-07-16T13:45:30.000Z' },
@@ -96,7 +98,7 @@ const RECORDS = [
 
 win.grist = {
   ready(opts) { calls.ready.push(opts); },
-  onRecords(cb) { onRecordsCb = cb; },
+  onRecords(cb) { onRecordsCb = rows => { selectedRecords = rows; cb(rows); }; },
   onOptions(cb) { onOptionsCb = cb; },
   setOption(k, v) { calls.setOption.push([k, v]); },
   selectedTable: {
@@ -113,14 +115,16 @@ win.grist = {
         createdExists = true;
         createdGroupValue = actions[0][3].sprint;
         createdFields = actions[0][3];
+        createdRows = actions.map(([, , id, fields], index) => ({ ...fields, id: id ?? 99 + index }));
+        return { retValues: createdRows.map(row => row.id) };
       }
       if (actions[0][0] === 'RemoveRecord') createdExists = false;
       return { retValues: [99] };
     },
     fetchTable: async name => {
       if (name === 'Table1' && !createdExists) return { id: [] };
-      if (name === 'Table1') return { id: [99], ...Object.fromEntries(
-        Object.entries(createdFields).map(([col, value]) => [col, [value]])) };
+      if (name === 'Table1') return Object.fromEntries(['id', ...Object.keys(createdFields)]
+        .map(col => [col, createdRows.map(row => row[col])]));
       if (name === '_grist_Tables')
         return { id: [1], tableId: ['Table1'] };
       if (name === '_grist_Tables_column')
@@ -135,6 +139,9 @@ win.grist = {
     },
   },
   viewApi: {
+    fetchSelectedTable: async (options = {}) => options.format === 'rows' ? selectedRecords
+      : Object.fromEntries([...new Set(selectedRecords.flatMap(Object.keys))]
+        .map(col => [col, selectedRecords.map(row => row[col])])),
     fetchSelectedRecord: async id => {
       const rec = RECORDS.find(r => r.id === id);
       return rec ? { ...rec } : null;
@@ -315,13 +322,17 @@ await test('B8a: clicking the sole selected grip again clears selection', async 
 });
 
 // ── C. Row actions ───────────────────────────────────────────
-await test('C9: dup click → selectedTable.create with fields minus id/manualSort', async () => {
-  const before = calls.create.length;
+await test('C9: duplicate writes the source’s writable fields', async () => {
+  const before = calls.actions.length;
   click(doc.querySelector('button[data-act="dup"][data-id="1"]'));
-  await waitFor(() => calls.create.length === before + 1, 'selectedTable.create');
-  const [arg] = calls.create[calls.create.length - 1];
+  await waitFor(() => calls.actions.length === before + 1 && !doc.querySelector('tbody tr[data-duplicate-of]'),
+    'saved duplicate');
+  const [actions, options] = calls.actions[before];
+  assertEq(actions.length, 1, 'single duplicate action');
+  assertEq(actions[0][0], 'AddRecord', 'duplicate action');
+  assertEq(options.parseStrings, false, 'raw source values');
   const { id, manualSort, ...expected } = RECORDS[0];
-  assertEq(JSON.stringify(arg.fields), JSON.stringify(expected), 'duplicate fields');
+  assertEq(JSON.stringify(actions[0][3]), JSON.stringify(expected), 'duplicate fields');
 });
 
 await test('C10: del is a two-step arm → confirm → selectedTable.destroy([id])', async () => {
@@ -904,10 +915,14 @@ await test('L: rectangular selection duplicates each covered row exactly once', 
   assert(!rowMenu.hidden, 'row menu hidden');
   assertEq(doc.getElementById('row-context-label').textContent, '3 whole rows', 'scope label');
   assertEq(doc.querySelectorAll('td.cell-selected').length, 9, 'menu collapsed the range');
-  const before = calls.create.length;
+  const before = calls.actions.length;
   click(menuDuplicate);
-  await waitFor(() => calls.create.length === before + 3 && !doc.getElementById('btn-sel-dup').disabled, 'range duplication');
-  assertEq(calls.create.slice(before).map(([record]) => record.fields.students).join(','),
+  await waitFor(() => calls.actions.length > before && !doc.getElementById('btn-sel-dup').disabled
+    && !doc.querySelector('tbody tr[data-duplicate-of]'), 'range duplication');
+  assertEq(calls.actions.length, before + 1, 'one request for the whole range');
+  const [actions] = calls.actions[before];
+  assert(actions.every(([kind, table]) => kind === 'AddRecord' && table === 'Table1'), 'range copy write target');
+  assertEq(actions.map(action => action[3].students).join(','),
     RECORDS.slice(2, 5).map(record => record.students).join(','), 'duplicated source rows');
   assert(rowMenu.hidden, 'menu remained open after duplicate');
 });

@@ -1023,7 +1023,7 @@ async function main() {
       const lessonWeek = () => h.work(11)?.closest('.group');
       const undo = h.doc.getElementById('btn-undo');
       h.work(11).querySelector('[data-act="dup"]').click();
-      await waitFor(() => h.calls.creates.length === 1);
+      await waitFor(() => h.calls.creates.length === 1 && !h.doc.querySelector('[data-duplicate-of]'));
       assert(!Object.hasOwn(h.calls.creates[0].fields, 'forWeek'));
       assert(!Object.hasOwn(h.calls.creates[0].fields, 'forMonth'));
       await openClassPeriod(h, 11, 'forMonth');
@@ -1033,7 +1033,7 @@ async function main() {
       assert.equal(h.metadata.isFormula[monthIndex], false);
       assert.equal(h.metadata.isFormula[weekIndex], true);
       h.work(11).querySelector('[data-act="dup"]').click();
-      await waitFor(() => h.calls.creates.length === 2);
+      await waitFor(() => h.calls.creates.length === 2 && !h.doc.querySelector('[data-duplicate-of]'));
       assert.equal(h.calls.creates[1].fields.forMonth, 201);
       assert(!Object.hasOwn(h.calls.creates[1].fields, 'forWeek'));
       pasteClassText(h, 11, 'forWeek', '2026-W27');
@@ -1618,6 +1618,71 @@ async function main() {
       assert.equal(h.calls.creates[1].id, 14);
       assert.equal(month().querySelectorAll('tr[data-expense-id="1007"]').length, 1);
     });
+
+  await test('duplicating a weekly lesson copies raw period links and keeps same-ID payments in place',
+    { view: 'payroll', classPeriodTypes: classPeriods, commonStudent: true }, async h => {
+      h.attendance.forMonth[0] = 204;
+      h.attendance.forWeek[0] = ['L', 102];
+      h.attendance.manualSort = [3.25, 4, 5];
+      h.transactions.id[2] = 11;
+      await h.loaded();
+      h.expandAll();
+      const payments = h.paymentIds();
+      const cash = plain(h.transactions);
+      const fetchStart = h.calls.fetches.length;
+      const gate = holdLessonWrites(h);
+      try {
+        assert(!h.payment(11).querySelector('[data-act="dup"]'));
+        h.attendance.notes[0] = 'Freshly amended office hours';
+        h.work(11).querySelector('[data-act="dup"]').click();
+        assert.equal(h.work(11).nextElementSibling?.dataset.duplicateOf, '11');
+        await waitFor(() => gate.started, 'outgoing Attendance copy');
+        h.select(7);
+        await tick();
+        assert.equal(h.work(11).nextElementSibling?.dataset.duplicateOf, '11');
+        assert.deepEqual(h.paymentIds(), payments);
+      } finally { gate.release(); }
+      await waitFor(() => h.work(14) && !h.doc.querySelector('[data-duplicate-of]'), 'reconciled Attendance copy');
+      assert.equal(h.work(14).closest('.group'), h.work(11).closest('.group'));
+      assert.equal(h.calls.creates.length, 1);
+      assert.deepEqual(h.calls.creates[0].fields, {
+        start: h.attendance.start[0], end: h.attendance.end[0], t: ['L', 7], notes: h.attendance.notes[0],
+        wage: 100, sprint: 'Office', student: 41, forWeek: ['L', 102], forMonth: 204, manualSort: 3.25,
+      });
+      const reads = h.calls.fetches.slice(fetchStart);
+      assert(!reads.includes('Transactions'), 'copying a class reloaded the payment ledger');
+      assert(reads.filter(name => name === 'ALL_ATT').length <= 2, 'more than a source read and a reconciliation');
+      assert.deepEqual(h.paymentIds(), payments);
+      assert.deepEqual(h.transactions, cash);
+      assert(h.doc.getElementById('btn-undo').disabled);
+    });
+
+  await test('a rejected duplicate can be retried without leaking its preview into the next teacher', {}, async h => {
+    await h.loaded();
+    const duplicate = () => h.work(11).querySelector('[data-act="dup"]').click();
+    h.failWrites('Attendance copy denied by document rule');
+    duplicate();
+    await waitFor(() => h.doc.getElementById('toast').textContent.includes('Attendance copy denied by document rule')
+      && !h.doc.querySelector('[data-duplicate-of]'), 'original Grist write error');
+    assert.deepEqual(h.classIds(), [11, 12, 13]);
+    assert.equal(h.calls.creates.length, 0);
+    h.failWrites(null);
+    const gate = holdLessonWrites(h);
+    duplicate();
+    await waitFor(() => gate.started);
+    try {
+      h.select(8);
+      await waitFor(() => h.payment(1007) && h.status() === '1 payment', 'next teacher selection');
+      assert(!h.doc.querySelector('[data-duplicate-of]'));
+    } finally { gate.release(); }
+    await waitFor(() => h.calls.creates.length === 1, 'acknowledged copy for original teacher');
+    assert.deepEqual(h.calls.creates[0].fields.t, ['L', 7]);
+    assert.deepEqual(h.classIds(), []);
+    assert.deepEqual(h.paymentIds(), [1007]);
+    h.select(7);
+    await waitFor(() => h.work(14), 'saved copy visible again under original teacher');
+    assert.equal(h.calls.creates.length, 1);
+  });
 
   await test('three rapid footer clicks keep lessons in their week, reuse loaded payments and undo individually',
     { view: 'payroll', classPeriodTypes: classPeriods }, async h => {
