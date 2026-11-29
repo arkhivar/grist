@@ -129,7 +129,7 @@ rows support edits to their period references. A toolbar button re-fetches Trans
 selection changes race-safe and never treat a failed expense fetch as zero
 payments.
 
-## Current state (v7.78)
+## Current state (v7.79)
 
 - Salaries has an optional persisted `salaryPeriodView`: `calendar` (default,
   Calendar months) or `payroll` (Weekly, with manual months containing ISO weeks).
@@ -198,7 +198,12 @@ payments.
   using that teacher's raw ID and the last date of the displayed month. DateTime
   starts at midnight in VLAT. Payment-only groups in a dated month support
   the same action. Use class period links to preserve the Weekly placement.
-  Reload linked Attendance after creation and history replay. Staff office
+  `lesson-creation.js` captures the teacher and period at each footer click.
+  Keep read-only pending rows below the button so repeated clicks can use the
+  same position. Batch queued writes, retain an Undo entry for each saved
+  lesson and verify the burst against one Attendance snapshot. Preserve the
+  current ledger and reconcile same-selection Grist callbacks. Reload linked
+  Attendance after history replay. Staff office
   hours use ordinary Attendance wages. `tests/salaries-periods.test.js` covers
   Calendar overrides, grouping, links, lazy rows, registry edits and history,
   failures, races, work editing and creation, and saved settings.

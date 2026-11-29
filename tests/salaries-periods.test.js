@@ -13,7 +13,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
 const sec = value => Date.parse(value) / 1000;
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 async function waitFor(condition, label = 'payroll period view') {
-  for (let attempt = 0; attempt < 150; attempt++) {
+  const deadline = Date.now() + 2500;
+  while (Date.now() < deadline) {
     if (condition()) { await tick(); return; }
     await tick();
   }
@@ -224,7 +225,7 @@ function fixture({ view = 'calendar', paymentOnly = false, deferWeeks = false,
     control.value = value;
     control.dispatchEvent(new win.Event('change', { bubbles: true }));
   }
-  return { win, doc, attendance, transactions, weeks, months, metadata, calls, select,
+  return { win, doc, attendance, transactions, weeks, months, metadata, calls, select, selectRecords: onRecords,
     leaf, parent, expand, expandAll, changeView,
     calendarMonth: label => [...doc.querySelectorAll('.group[data-group-label]')]
       .find(card => card.dataset.groupLabel === label),
@@ -320,6 +321,23 @@ function pasteClassText(h, id, field, text) {
 
 let passed = 0;
 let failed = 0;
+
+function holdLessonWrites(h) {
+  const api = h.win.grist.docApi;
+  const apply = api.applyUserActions;
+  const gate = { started: 0 };
+  const wait = new Promise((resolve, reject) => { gate.release = resolve; gate.fail = reject; });
+  api.applyUserActions = async (actions, options) => {
+    if (actions.some(([kind]) => kind === 'AddRecord')) {
+      gate.started++;
+      await wait;
+    }
+    return apply(actions, options);
+  };
+  gate.restore = () => { api.applyUserActions = apply; };
+  return gate;
+}
+
 async function test(name, config, check) {
   const h = fixture(config);
   try { await check(h); passed++; console.log(`PASS Salaries payroll: ${name}`); }
@@ -1598,6 +1616,150 @@ async function main() {
       assert.equal(h.calls.creates[1].id, 14);
       assert.equal(month().querySelectorAll('tr[data-expense-id="1007"]').length, 1);
     });
+
+  await test('three rapid footer clicks keep lessons in their week, reuse loaded payments and undo individually',
+    { view: 'payroll', classPeriodTypes: classPeriods }, async h => {
+      await h.loaded();
+      h.expandAll();
+      const week = () => h.leaf('payroll-week:102');
+      const original = h.classIds();
+      const paymentIds = h.paymentIds();
+      const newIds = () => h.classIds().filter(id => id > 13);
+      const fetchStart = h.calls.fetches.length;
+      const gate = holdLessonWrites(h);
+      const flashes = new Set();
+      const observer = new h.win.MutationObserver(() => {
+        if (!h.work(11) || !h.payment(1003)) flashes.add('existing rows disappeared');
+        for (const id of newIds())
+          if (h.work(id).closest('.group') !== week()) flashes.add('lesson appeared outside clicked week');
+      });
+      observer.observe(h.doc.getElementById('content'), { childList: true, subtree: true });
+      try {
+        for (let click = 0; click < 3; click++) {
+          const button = week().querySelector('.group-add-row');
+          assert(!button.disabled, 'the footer must accept another click before Grist replies');
+          button.click();
+          const pending = [...week().querySelectorAll('tr.salary-pending-lesson')];
+          assert.equal(pending.length, click + 1, 'each click immediately shows its own pending lesson');
+          for (const row of pending) {
+            assert(!row.hasAttribute('data-record-id'), 'pending lesson is exposed as an editable record');
+            assert(week().querySelector('.group-add-row').compareDocumentPosition(row)
+              & h.win.Node.DOCUMENT_POSITION_FOLLOWING, 'preview must appear below the next click target');
+          }
+        }
+        await waitFor(() => gate.started, 'outgoing lesson writes');
+        assert.equal(h.calls.creates.length, 0);
+        gate.release();
+        const undo = h.doc.getElementById('btn-undo');
+        await waitFor(() => h.calls.creates.length === 3 && newIds().length === 3 && !undo.disabled,
+          'all three acknowledged lessons');
+        assert.deepEqual([...flashes], []);
+        assert(!week().querySelector('.salary-pending-lesson'));
+        assert.deepEqual(h.paymentIds(), paymentIds);
+        for (const id of newIds()) assert.equal(h.work(id).closest('.group'), week());
+        const extraReads = h.calls.fetches.slice(fetchStart);
+        assert(!extraReads.includes('Transactions'), 'adding lessons reloaded the entire payment ledger');
+        assert(extraReads.filter(name => name === 'ALL_ATT').length <= 1, 'each click reread all Attendance');
+        observer.disconnect();
+        for (const id of [16, 15, 14]) {
+          undo.click();
+          await waitFor(() => !h.attendance.id.includes(id) && !h.work(id)
+            && (id === 14 || !undo.disabled), `Undo lesson ${id}`);
+          assert.deepEqual(newIds(), [14, 15, 16].filter(older => older < id));
+        }
+        assert.deepEqual(h.classIds(), original);
+        assert.deepEqual(h.paymentIds(), paymentIds);
+      } finally {
+        observer.disconnect();
+        gate.release();
+        await tick();
+      }
+    });
+
+  await test('a linked teacher refresh during creation keeps payments and reconciles concurrent class edits', {}, async h => {
+    await h.loaded();
+    const gate = holdLessonWrites(h);
+    const month = () => h.calendarMonth('June 2026');
+    month().querySelector('.group-add-row').click();
+    await waitFor(() => gate.started);
+    h.attendance.notes[0] = 'Edited by a colleague';
+    h.select(7);
+    try {
+      assert(h.payment(1002), 'same-teacher refresh temporarily removed an existing payment');
+      assert.equal(month().querySelectorAll('.salary-pending-lesson').length, 1);
+      await tick();
+      assert(h.payment(1002));
+      assert.equal(month().querySelectorAll('.salary-pending-lesson').length, 1);
+    } finally {
+      gate.release();
+      await tick();
+    }
+    await waitFor(() => h.work(14)?.closest('.group') === month()
+      && h.work(11)?.textContent.includes('Edited by a colleague'), 'reconciled class snapshot');
+    assert.deepEqual(h.classIds(), [11, 12, 13, 14]);
+    assert.equal(h.calls.creates.length, 1);
+  });
+
+  await test('a delayed summary notification uses current group links after a lesson is saved', {}, async h => {
+    await h.loaded();
+    h.win.grist.selectedTable.getTableId = async () => 'ALL_ATT';
+    h.selectRecords([{ id: 91, group: ['L', 11], t: ['L', 7] }]);
+    await waitFor(() => h.classIds().join() === '11' && h.status() === '6 payments');
+    let membershipReads = 0;
+    h.win.grist.viewApi = { fetchSelectedTable: async options => {
+      assert.deepEqual(plain(options), { cellFormat: 'typed', expandRefs: false, includeColumns: 'all' });
+      membershipReads++;
+      return { id: [91, 92], t: [['L', 7], ['L', 7]], group: [['L', 11, 14], ['L', 12, 13]] };
+    } };
+    h.calendarMonth('June 2026').querySelector('.group-add-row').click();
+    await waitFor(() => h.work(14)?.closest('.group') === h.calendarMonth('June 2026'));
+    assert.equal(membershipReads, 1);
+    assert.deepEqual(h.classIds(), [11, 14], 'lessons outside the selected summary stay filtered');
+  });
+
+  await test('a rejected add preserves the next click in a payment-only month', { paymentOnly: true }, async h => {
+    await h.loaded();
+    const month = () => h.calendarMonth('June 2026');
+    const gate = holdLessonWrites(h);
+    month().querySelector('.group-add-row').click();
+    await waitFor(() => gate.started, 'outgoing rejected lesson');
+    gate.restore();
+    const next = holdLessonWrites(h);
+    month().querySelector('.group-add-row').click();
+    gate.fail(new Error('Attendance creation denied by document rule'));
+    await waitFor(() => h.doc.getElementById('toast').textContent.includes('Attendance creation denied by document rule'),
+      'original Grist error');
+    assert.deepEqual(h.classIds(), []);
+    assert.deepEqual(h.paymentIds(), [1007]);
+    assert.equal(month().querySelectorAll('.salary-pending-lesson').length, 1, 'only the queued lesson remains');
+    assert(h.doc.getElementById('btn-undo').disabled, 'failed write entered history');
+    next.release();
+    await waitFor(() => h.work(14)?.closest('.group') === month() && !h.doc.getElementById('btn-undo').disabled,
+      'the next accepted click after the first write failed');
+    assert.equal(h.calls.creates.length, 1);
+    assert(!month().querySelector('.salary-pending-lesson'));
+  });
+
+  await test('a lesson acknowledged after switching teachers stays with the teacher who clicked', {}, async h => {
+    await h.loaded();
+    const gate = holdLessonWrites(h);
+    h.calendarMonth('June 2026').querySelector('.group-add-row').click();
+    await waitFor(() => gate.started, 'outgoing lesson before switching teachers');
+    h.calendarMonth('September 2026').querySelector('.group-add-row').click();
+    h.select(8);
+    await waitFor(() => h.status() === '1 payment' && h.payment(1007), 'new teacher selection');
+    assert(!h.doc.querySelector('.salary-pending-lesson'));
+    gate.release();
+    await waitFor(() => h.calls.creates.length === 2, 'old teacher write acknowledgements');
+    for (const { fields } of h.calls.creates) assert.deepEqual(fields.t, ['L', 7]);
+    assert.deepEqual(h.classIds(), []);
+    assert.deepEqual(h.paymentIds(), [1007]);
+    h.select(7);
+    await waitFor(() => h.work(14)?.closest('.group').dataset.groupLabel === 'June 2026'
+      && h.work(15)?.closest('.group').dataset.groupLabel === 'September 2026'
+      && h.status() === '6 payments', 'created lesson after going back to original teacher');
+    assert.equal(h.calls.creates.length, 2);
+  });
 
   console.log(`Salaries payroll periods: ${passed} passed; ${failed} failed`);
   if (failed) process.exitCode = 1;

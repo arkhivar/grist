@@ -202,6 +202,9 @@ With one teacher selected, click **+** in a dated month to add a blank
 Attendance lesson, even if the month contains only payments. The teacher is
 prefilled and `start` defaults to midnight Vladivostok time on the month's
 last day. Student, notes and wage are left to the document's normal defaults.
+Click **+** repeatedly to add several lessons. Each click shows a pending row
+below the button while Grist saves it. Confirmed lessons follow the current
+row sort, and each has its own Undo.
 In Weekly, adding from a week uses its displayed payroll month and keeps the
 lesson in that week when the class period fields are writable. Adding from
 **Monthly items** uses the same month-end date, so the lesson can appear in

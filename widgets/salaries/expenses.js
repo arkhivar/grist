@@ -15,8 +15,10 @@ let salaryPendingPeriodReveal = null;
 let salaryClassColumnsRequest = 0;
 let salaryClassRowsLoading = false;
 let salaryClassLoadError = '';
+let salaryClassSourceId = null;
 let salaryClassSelectionKey = null;
 let salaryLastSelectedRecords = [];
+let salaryDeferredClassRefresh = false;
 let salaryClassesSelectedByTeacher = false;
 let salarySelectedTeacherIds = new Set();
 const selectedSalaryExpenseIds = new Set();
@@ -334,30 +336,88 @@ function salaryDisplayClassCell(col, value, record) {
 }
 
 function salaryIsSameClassSelection(selectedRecords) {
-  const key = JSON.stringify(selectedRecords.map(row => [row.id, row.group,
+  // Adding a lesson expands a summary's group RefList without changing the selected summary row.
+  const key = JSON.stringify(selectedRecords.map(row => [row.id, Array.isArray(row.group),
     ...salaryTeacherColumnIds.map(col => row[col])]));
   const same = selectedRecords.length > 0 && key === salaryClassSelectionKey;
   if (!same) {
     salarySelectedTeacherIds = new Set();
     salaryPendingPeriodReveal = null;
+    salaryDeferredClassRefresh = false;
   }
   salaryClassSelectionKey = key;
   return same;
 }
 
-async function salaryLoadClassColumns(selectedRecords, apply) {
+function salaryReceiveClassSelection(selectedRecords) {
+  const same = salaryIsSameClassSelection(selectedRecords);
+  salaryLastSelectedRecords = selectedRecords;
+  if (same && typeof salaryFooterWritesActive === 'function' && salaryFooterWritesActive(salaryClassSelectionKey)) {
+    salaryDeferredClassRefresh = true;
+    return;
+  }
+  if (!same && typeof salaryClosePeriodEditor === 'function') salaryClosePeriodEditor();
+  salaryLoadClassColumns(selectedRecords, records => {
+    applyIncomingRecords(records, false);
+    salaryRefreshPayments(true, same);
+  }, { keepPayments: same });
+  if (!same) applyIncomingRecords([], false);
+}
+
+function salaryResumeFooterSelection() {
+  if (!salaryDeferredClassRefresh || salaryFooterWritesActive(salaryClassSelectionKey)) return;
+  salaryDeferredClassRefresh = false;
+  salaryReceiveClassSelection(salaryLastSelectedRecords);
+}
+
+async function salaryLoadCreatedLessons(entries, selectionKey) {
+  const request = salaryClassColumnsRequest;
+  const current = () => selectionKey === salaryClassSelectionKey;
+  let changed;
+  // The following read includes callbacks already received. A later one may describe a newer edit.
+  if (current()) salaryDeferredClassRefresh = false;
+  try {
+    const classes = await grist.docApi.fetchTable(await salaryResolveClassTableId());
+    if (!Array.isArray(classes.id)) throw new Error('Attendance rows are unavailable');
+    const indices = new Map(classes.id.map((id, index) => [Number(id), index]));
+    changed = entries.filter(entry => !storedRowMatchesFields(classes, indices.get(entry.id), entry.fields));
+    let applied = false;
+    if (current() && request === salaryClassColumnsRequest) {
+      await salaryLoadClassColumns(salaryLastSelectedRecords, records => {
+        salaryApplyCreatedLessons(records, entries);
+        applied = true;
+      }, { keepPayments: true, storedClasses: classes });
+    }
+    if (current() && !applied) salaryDeferredClassRefresh = true;
+  } catch (error) {
+    // A failed verification must not prevent the authoritative rows from loading on a later read.
+    if (current()) salaryDeferredClassRefresh = true;
+    throw error;
+  }
+  if (changed.length)
+    throw new Error(`Grist created ${changed.map(entry => '#' + entry.id).join(', ')} but did not retain the assigned field values. Check column defaults, formulas, or triggers.`);
+}
+
+function salaryClearPaymentSnapshot() {
+  salaryPaymentsByMonth = new Map();
+  salaryAllPayments = [];
+  salaryPaymentsLoaded = false;
+}
+
+async function salaryLoadClassColumns(selectedRecords, apply, { keepPayments = false, storedClasses = null } = {}) {
   salaryLastSelectedRecords = selectedRecords;
   const request = ++salaryClassColumnsRequest;
   salaryClassRowsLoading = selectedRecords.length > 0;
   salaryClassLoadError = '';
-  ++salaryPaymentRequest;
-  salaryPaymentsByMonth = new Map();
-  salaryAllPayments = [];
-  salaryPaymentsLoaded = false;
-  salaryPaymentStatus.textContent = selectedRecords.length ? 'Loading classes…' : 'No teacher selected';
+  if (!keepPayments) {
+    ++salaryPaymentRequest;
+    salaryClearPaymentSnapshot();
+  }
+  if (!storedClasses)
+    salaryPaymentStatus.textContent = selectedRecords.length ? 'Loading classes…' : 'No teacher selected';
   if (!selectedRecords.length) { apply([]); return; }
   try {
-    const sourceId = await grist.selectedTable.getTableId();
+    const sourceId = storedClasses && salaryClassSourceId ? salaryClassSourceId : await grist.selectedTable.getTableId();
     await getWritableColumnIds();
     const classTableId = await salaryResolveClassTableId();
     const teacherColumn = salaryTeacherColumn(columnTypes);
@@ -368,13 +428,19 @@ async function salaryLoadClassColumns(selectedRecords, apply) {
     const linkedRows = sourceId === classTableId
       && selectedRecords.some(row => salaryGroupIds(row.group).length
         || (!Object.hasOwn(columnTypes, 'group') && Array.isArray(row.group)));
+    let selectedSource = null;
+    if (linkedRows) {
+      // The AddRecord acknowledgement can precede the summary's updated group RefList.
+      selectedSource = storedClasses && grist.viewApi?.fetchSelectedTable
+        ? grist.viewApi.fetchSelectedTable({ cellFormat: 'typed', expandRefs: false, includeColumns: 'all' })
+        : { id: selectedRecords.map(row => row.id), group: selectedRecords.map(row => row.group),
+          [teacherColumn]: selectedRecords.map(row => row[salaryTeacherColumn(row)]) };
+    } else if (!teacherSource && sourceId !== classTableId) {
+      selectedSource = grist.docApi.fetchTable(sourceId);
+    }
     const [source, classes] = await Promise.all([
-      linkedRows ? { id: selectedRecords.map(row => row.id),
-        group: selectedRecords.map(row => row.group),
-        [teacherColumn]: selectedRecords.map(row => row[salaryTeacherColumn(row)]) }
-        : teacherSource || sourceId === classTableId
-          ? null : grist.docApi.fetchTable(sourceId),
-      grist.docApi.fetchTable(classTableId),
+      selectedSource,
+      storedClasses || grist.docApi.fetchTable(classTableId),
     ]);
     if (request !== salaryClassColumnsRequest) return;
     if (!Array.isArray(classes.id)) throw new Error('Attendance rows are unavailable');
@@ -409,7 +475,7 @@ async function salaryLoadClassColumns(selectedRecords, apply) {
     // A month assignment affects Calendar wage totals even when the teacher has no payments.
     // Week labels are optional in Calendar and can fall back to the raw ID.
     const [labelsRead, monthRead] = await Promise.allSettled([
-      preloadReferenceChoices(refCols, () => request === salaryClassColumnsRequest),
+      storedClasses ? null : preloadReferenceChoices(refCols, () => request === salaryClassColumnsRequest),
       hasClassLink('forMonth') ? salaryLoadMonthRegistry() : null,
       hasClassLink('forWeek') ? salaryLoadPeriodRegistries() : null,
     ]);
@@ -429,8 +495,17 @@ async function salaryLoadClassColumns(selectedRecords, apply) {
     }
     if (source && !selectedIds.size && !teacherIds.size)
       throw new Error(`${sourceId}.group has no Attendance rows or teacher for this selection`);
+    // Direct class selections normally get these IDs during the subsequent ledger load.
+    if (storedClasses && !teacherIds.size) {
+      const teacherCol = salaryRequireTeacherColumn(classes, classTableId);
+      classes.id.forEach((id, index) => {
+        if (selectedIds.has(Number(id)))
+          salaryReferenceIds(classes[teacherCol][index]).forEach(teacher => teacherIds.add(teacher));
+      });
+    }
     salarySelectedTeacherIds = teacherIds;
     salaryClassesSelectedByTeacher = teacherSource;
+    salaryClassSourceId = sourceId;
     const cols = Object.keys(columnTypes).filter(col => Array.isArray(classes[col]));
     const records = classes.id.flatMap((id, index) => {
       if (!selectedIds.has(Number(id))) return [];
@@ -447,8 +522,10 @@ async function salaryLoadClassColumns(selectedRecords, apply) {
     apply(records);
   } catch (error) {
     if (request !== salaryClassColumnsRequest) return;
+    if (storedClasses) throw error;
     salaryClassRowsLoading = false;
     salarySelectedTeacherIds = new Set();
+    salaryClearPaymentSnapshot();
     salaryClassLoadError = error.message || String(error);
     apply([]);
     salaryPaymentStatus.textContent = `Classes unavailable: ${salaryClassLoadError}`;
@@ -458,16 +535,15 @@ async function salaryLoadClassColumns(selectedRecords, apply) {
   }
 }
 
-async function salaryRefreshPayments(alreadyRendered = false) {
+async function salaryRefreshPayments(alreadyRendered = false, keepPayments = false) {
   const request = ++salaryPaymentRequest;
   const classIds = new Set(allRecords.map(record => Number(record.id)));
-  salaryPaymentsByMonth = new Map();
-  salaryAllPayments = [];
-  salaryPaymentsLoaded = false;
+  if (!keepPayments) salaryClearPaymentSnapshot();
   salaryRefreshButton.disabled = true;
   const hasSelection = classIds.size || salarySelectedTeacherIds.size;
   salaryPaymentStatus.textContent = hasSelection ? 'Loading payments…' : 'No teacher selected';
   if (!hasSelection) {
+    salaryClearPaymentSnapshot();
     salaryPendingPeriodReveal = null;
     salaryClearExpenseSelection();
     salaryRefreshButton.disabled = false;
@@ -592,6 +668,7 @@ async function salaryRefreshPayments(alreadyRendered = false) {
     salaryPaymentStatus.textContent = `${count} ${count === 1 ? 'payment' : 'payments'}${assignmentStatus}`;
   } catch (error) {
     if (request !== salaryPaymentRequest) return;
+    salaryClearPaymentSnapshot();
     const message = error && error.message ? error.message : String(error);
     salaryPaymentStatus.textContent = `Payments unavailable: ${message}`;
     showToast(`Load payments failed: ${message}`);

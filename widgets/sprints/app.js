@@ -1154,7 +1154,7 @@
     if (salaryViewChanged) salaryRefreshPayments(true);
   });
 
-  function applyIncomingRecords(records, refreshSalaryPayments = true) {
+  function applyIncomingRecords(records, refreshSalaryPayments = true, beforeRender) {
     allRecords = records || [];
     // Prune the selection: drop ids missing from the new records
     if (selectedIds.size > 0) {
@@ -1180,6 +1180,7 @@
     applyStartupRowSortDefault();
     if (settingsPanel.classList.contains('open')) refreshEditableColumnsSection();
     if (settingsPanel.classList.contains('open')) refreshDiag();
+    beforeRender?.();
     render();
     refreshStudentNavigationBridge(true);
     // The class view is already current; payment loading only needs its final render.
@@ -1187,17 +1188,8 @@
   }
 
   grist.onRecords((records) => {
-    if (typeof salaryLoadClassColumns === 'function') {
-      const sameSelection = salaryIsSameClassSelection(records || []);
-      if (!sameSelection && typeof salaryClosePeriodEditor === 'function') salaryClosePeriodEditor();
-      salaryLoadClassColumns(records || [], expanded => applyIncomingRecords(expanded));
-      // A refresh of the same linked classes must not discard an inline draft.
-      // A new selection clears immediately while its class records are loading.
-      if (sameSelection) render();
-      else applyIncomingRecords([], false);
-    } else {
-      applyIncomingRecords(records);
-    }
+    if (typeof salaryReceiveClassSelection === 'function') salaryReceiveClassSelection(records || []);
+    else applyIncomingRecords(records);
   });
 
   buildBoolButtons();
@@ -1496,6 +1488,8 @@
         const inner = document.createElement('div');
         inner.className = 'group-body-inner';
         inner.innerHTML = buildTable(displayCols, group);
+        if (typeof salaryLessonFooterGroups !== 'undefined')
+          salaryLessonFooterGroups.set(inner.querySelector('.group-add-row'), group);
         body.appendChild(inner);
       }
     }
@@ -1699,7 +1693,7 @@
       + `${buildColGroup(cols)}
       <caption>${T.groupCaption} ${esc(groupLabel)}</caption>
       <tbody>${tbody}</tbody>
-      <tfoot><tr>${footer}</tr></tfoot>
+      <tfoot><tr>${footer}</tr>${typeof salaryGroupLessonPreviews === 'function' ? salaryGroupLessonPreviews(group, cols) : ''}</tfoot>
     </table></div>`;
   }
 
@@ -1943,8 +1937,9 @@
     const redoLabel = redoEntry
       ? `${T.redo} ${redoEntry.label} (Ctrl/Cmd+Y)`
       : T.nothingToRedo;
-    btnUndo.disabled = cellHistoryBusy || !undoEntry;
-    btnRedo.disabled = cellHistoryBusy || !redoEntry;
+    const busy = cellHistoryBusy || (typeof salaryFooterWritesActive === 'function' && salaryFooterWritesActive());
+    btnUndo.disabled = busy || !undoEntry;
+    btnRedo.disabled = busy || !redoEntry;
     btnUndo.title = undoLabel;
     btnRedo.title = redoLabel;
     btnUndo.setAttribute('aria-label', undoLabel);
@@ -2037,7 +2032,7 @@
   }
 
   async function replayCellHistory(direction) {
-    if (cellHistoryBusy) return;
+    if (cellHistoryBusy || (typeof salaryFooterWritesActive === 'function' && salaryFooterWritesActive())) return;
     const isUndo = direction === 'undo';
     const source = isUndo ? cellUndoStack : cellRedoStack;
     const destination = isUndo ? cellRedoStack : cellUndoStack;
@@ -3359,10 +3354,19 @@
     return fields;
   }
 
+  function storedRowMatchesFields(stored, index, fields) {
+    return index != null && index >= 0 && Object.entries(fields).every(([col, value]) => {
+      if (!Object.hasOwn(stored, col)) return false;
+      const type = columnBaseType(writableColumnTypes[col]);
+      const normalize = val => CELL_COPY_TYPES.has(type)
+        ? normalizeCellValueForWrite(val, type) : normalizeTypedCell(val);
+      return JSON.stringify(normalize(stored[col][index])) === JSON.stringify(normalize(value));
+    });
+  }
+
   async function addRecordToGroup(button, groupKey) {
+    if (typeof salaryQueueLesson === 'function') return salaryQueueLesson(button);
     if (cellHistoryBusy) return;
-    const salarySelection = typeof salaryLessonAddContext === 'function'
-      ? { key: salaryClassSelectionKey, view: salaryPeriodView, teacherId: [...salarySelectedTeacherIds][0] } : null;
     cellHistoryBusy = true;
     updateCellHistoryControls();
     button.disabled = true;
@@ -3379,9 +3383,6 @@
       const fields = await getNewRowFields(context, group);
       recordActionDiagnostic('Add row', 'start', detail);
       const tableId = await activeTableOps().getTableId();
-      if (salarySelection && (salarySelection.key !== salaryClassSelectionKey || salarySelection.view !== salaryPeriodView
-          || salarySelectedTeacherIds.size !== 1 || !salarySelectedTeacherIds.has(salarySelection.teacherId)))
-        throw new Error('The teacher or salary view changed. Click + in the intended month again.');
       const result = await grist.docApi.applyUserActions([
         ['AddRecord', tableId, null, fields],
       ], { parseStrings: false });
@@ -3391,18 +3392,9 @@
       // the group assignment survived host defaults or document triggers.
       const stored = await grist.docApi.fetchTable(tableId);
       const index = stored.id.indexOf(createdId);
-      const matches = Object.entries(fields).every(([col, value]) => {
-        if (!Object.prototype.hasOwnProperty.call(stored, col)) return false;
-        const type = columnBaseType(writableColumnTypes[col]);
-        const normalize = val => CELL_COPY_TYPES.has(type)
-          ? normalizeCellValueForWrite(val, type) : normalizeTypedCell(val);
-        return JSON.stringify(normalize(stored[col][index])) === JSON.stringify(normalize(value));
-      });
-      if (index < 0 || !matches)
+      if (!storedRowMatchesFields(stored, index, fields))
         throw new Error(`Record ${createdId} was created, but Grist did not retain the assigned field values. Check column defaults, formulas, or triggers before adding another row.`);
       queueRowAnimation(createdId, 'row-enter', 950);
-      // A teacher-linked widget reads Attendance separately from its selected table.
-      if (typeof salaryReloadClassPeriods === 'function') await salaryReloadClassPeriods(createdId);
       recordActionDiagnostic('Add row', 'ok', `${detail} · created=${createdId}`);
       showToast(`${T.addRow}: ${label}`, 'success');
     } finally {

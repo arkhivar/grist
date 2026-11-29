@@ -548,7 +548,9 @@ async function main() {
 
   // The linked All_att summary row selects its original Attendance rows.
   summary.group[0] = ['L', 1];
-  onRecords(records.slice(0, 1));
+  const previousPayment = expenseGrip(11);
+  onRecords([{ ...records[0], group: summary.group[0] }]);
+  assert(previousPayment.isConnected, 'changing the group membership of the same summary row cleared its ledger');
   await waitFor(() => doc.getElementById('salary-payment-status').textContent === '3 payments');
   assert.equal(cards().length, 3);
   assert.equal(month('August 2026').querySelector('.group-sum[data-column="wage"]').textContent, '-100');
